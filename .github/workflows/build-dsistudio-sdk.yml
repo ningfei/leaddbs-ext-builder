@@ -196,6 +196,9 @@ jobs:
               -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
               -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
               -DQT_NO_APPLE_SDK_MAX_VERSION_CHECK=ON \
+              -DZLIB_USE_STATIC_LIBS=ON \
+              -DZLIB_INCLUDE_DIR="$DEPS/include" \
+              -DZLIB_LIBRARY="$DEPS/lib/libz.a" \
               -S "${mod}-everywhere-src-${QT_VER}" \
               -B "build-${mod}"
             cmake --build "build-${mod}" --parallel
@@ -446,8 +449,12 @@ jobs:
 
           for mod in qtsvg qtimageformats qtcharts; do
             echo "=== Building ${mod} ==="
-            "$QT_PREFIX/bin/qt-cmake" \
+            "$QT_PREFIX/bin/qt-cmake" -GNinja \
               -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_PREFIX_PATH="$DEPS" \
+              -DZLIB_USE_STATIC_LIBS=ON \
+              -DZLIB_INCLUDE_DIR="$DEPS/include" \
+              -DZLIB_LIBRARY="$DEPS/lib/libz.a" \
               -S "${mod}-everywhere-src-${QT_VER}" \
               -B "build-${mod}"
             cmake --build "build-${mod}" --parallel
@@ -669,6 +676,10 @@ jobs:
             Write-Host "=== Building $mod ==="
             & "$QT_PREFIX/bin/qt-cmake.bat" -GNinja `
               -DCMAKE_BUILD_TYPE=Release `
+              -DCMAKE_PREFIX_PATH="$DEPS" `
+              -DZLIB_USE_STATIC_LIBS=ON `
+              -DZLIB_INCLUDE_DIR="$DEPS/include" `
+              -DZLIB_LIBRARY="$DEPS/lib/zlib.lib" `
               -S "${mod}-everywhere-src-$env:QT_VER" `
               -B "build-$mod"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
