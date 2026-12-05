@@ -69,7 +69,7 @@ prepare_one() {
 
   for p in "${patches[@]}"; do
     echo "Applying [$name] $(basename "$p") (3-way)..."
-    if ! git -C "$dest" am --3way --keep-cr --no-gpg-sign "$p"; then
+    if ! tr -d '\r' < "$p" | git -C "$dest" am --3way --no-gpg-sign; then
       cat <<EOF >&2
 
 ========================================================================

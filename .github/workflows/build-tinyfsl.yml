@@ -181,6 +181,7 @@ jobs:
           unzip -q -o /tmp/ninja.zip -d /usr/local/bin && chmod 755 /usr/local/bin/ninja && rm -f /tmp/ninja.zip
 
           if [ "$ENABLE_CUDA" = "true" ]; then
+            yum install -y gcc-toolset-13-gcc-c++ || yum install -y gcc-toolset-12-gcc-c++
             yum-config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/cuda-rhel8.repo
             yum install -y cuda-nvcc-12-6 cuda-cudart-devel-12-6 cuda-cccl-12-6 libcublas-devel-12-6
           fi
@@ -228,10 +229,12 @@ jobs:
           if [ "$ENABLE_CUDA" = "true" ]; then
             export PATH="/usr/local/cuda-12.6/bin:$PATH"
             nvcc --version
+            CUDA_HOST_CXX="$(ls -1 /opt/rh/gcc-toolset-13/root/usr/bin/g++ /opt/rh/gcc-toolset-12/root/usr/bin/g++ 2>/dev/null | head -n 1)"
             cmake -GNinja \
               -DCMAKE_BUILD_TYPE=Release \
               -DCUDA_ARCH=all \
               -DCUDAToolkit_ROOT="/usr/local/cuda-12.6" \
+              -DCMAKE_CUDA_HOST_COMPILER="$CUDA_HOST_CXX" \
               -DCMAKE_CUDA_FLAGS="-allow-unsupported-compiler" \
               -DBLAS_LIBRARIES="$DEPS/lib/libopenblas.a;-pthread;-lm;-ldl" \
               -DTIPL_DIR="$PWD/src/fsl/include/TIPL" \

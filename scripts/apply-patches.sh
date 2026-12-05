@@ -55,10 +55,15 @@ if [ ! -d "$PATCH_DIR" ]; then
   exit 1
 fi
 
-# Configure neutral repo-local identity so git am never depends on host git config
+# Configure neutral repo-local identity and LF line endings so git am works identically on Windows
 git -C "$REPO_DIR" config user.name "Lead-DBS Builder"
 git -C "$REPO_DIR" config user.email "noreply@github.com"
 git -C "$REPO_DIR" config commit.gpgsign false
+if [ "$(git -C "$REPO_DIR" config --bool --get core.autocrlf 2>/dev/null || echo false)" = "true" ]; then
+  git -C "$REPO_DIR" config core.autocrlf false
+  git -C "$REPO_DIR" read-tree --empty
+  git -C "$REPO_DIR" reset --hard -q HEAD
+fi
 
 shopt -s nullglob
 PATCHES=("$PATCH_DIR"/*.patch)
@@ -70,7 +75,7 @@ else
   for p in "${PATCHES[@]}"; do
     pname="$(basename "$p")"
     echo "Applying [$TARGET] $pname (3-way merge)..."
-    if ! git -C "$REPO_DIR" am --3way --keep-cr --no-gpg-sign "$p"; then
+    if ! tr -d '\r' < "$p" | git -C "$REPO_DIR" am --3way --no-gpg-sign; then
       echo "" >&2
       echo "ERROR: Failed to apply patch [$TARGET] $pname cleanly!" >&2
       git -C "$REPO_DIR" status -s >&2 || true
