@@ -241,7 +241,8 @@ jobs:
             cp build_eddy_cuda/eddy dist/eddy_cuda.glnxa64
             strip -sx dist/eddy_cuda.glnxa64
             bash scripts/check-linux-deps.sh dist/eddy_cuda.glnxa64 2.28
-            if readelf -d dist/eddy_cuda.glnxa64 | grep -Eq 'lib(cudart|cublas|cufft|curand|cusolver|cusparse|nvrtc)[^ ]*\.so'; then
+            readelf -d dist/eddy_cuda.glnxa64 > /tmp/eddy_dyn.txt
+            if grep -Eq 'lib(cudart|cublas|cufft|curand|cusolver|cusparse|nvrtc)[^ ]*\.so' /tmp/eddy_dyn.txt; then
               echo "ERROR: Unexpected dynamic CUDA toolkit dependency in eddy_cuda.glnxa64!" >&2
               exit 1
             fi

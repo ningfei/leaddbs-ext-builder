@@ -226,11 +226,13 @@ jobs:
 
           CHARTS_BIN="$QT_PREFIX/lib/libQt6Charts.a"
           [ -f "$CHARTS_BIN" ] || CHARTS_BIN="$QT_PREFIX/lib/QtCharts.framework/QtCharts"
-          if nm -arch arm64 "$CHARTS_BIN" 2>/dev/null | grep -q "8GLWidget"; then
+          nm -arch arm64 "$CHARTS_BIN" > /tmp/charts.sym 2>/dev/null
+          if grep -q "8GLWidget" /tmp/charts.sym; then
             echo "ERROR: Unrenamed GLWidget symbol still present in $CHARTS_BIN!" >&2
             exit 1
           fi
-          nm -arch arm64 "$CHARTS_BIN" 2>/dev/null | grep -q "16QtChartsGLWidget"
+          grep -q "16QtChartsGLWidget" /tmp/charts.sym
+          rm -f /tmp/charts.sym
 
           tar -C /tmp -cf - dsistudio-sdk | zstd -T0 -19 -o "$GITHUB_WORKSPACE/sdk-macos-universal.tar.zst"
           ls -lh "$GITHUB_WORKSPACE/sdk-macos-universal.tar.zst"
@@ -462,11 +464,13 @@ jobs:
             rm -rf "build-${mod}" "${mod}-everywhere-src-${QT_VER}"
           done
 
-          if nm "$QT_PREFIX/lib/libQt6Charts.a" 2>/dev/null | grep -q "8GLWidget"; then
+          nm "$QT_PREFIX/lib/libQt6Charts.a" > /tmp/charts.sym 2>/dev/null
+          if grep -q "8GLWidget" /tmp/charts.sym; then
             echo "ERROR: Unrenamed GLWidget symbol still present in libQt6Charts.a!" >&2
             exit 1
           fi
-          nm "$QT_PREFIX/lib/libQt6Charts.a" 2>/dev/null | grep -q "16QtChartsGLWidget"
+          grep -q "16QtChartsGLWidget" /tmp/charts.sym
+          rm -f /tmp/charts.sym
 
           rm -rf "$WORK" /tmp/sdk-src
           tar -C /tmp -cf - dsistudio-sdk | zstd -T0 -19 -o "$GITHUB_WORKSPACE/sdk-linux-x64.tar.zst"

@@ -274,7 +274,8 @@ jobs:
           strip -sx dist/dsi_studio.glnxa64
 
           bash scripts/check-linux-deps.sh dist/dsi_studio.glnxa64 2.28 --allow-gui
-          if readelf -d dist/dsi_studio.glnxa64 | grep -Eq 'lib(cudart|cublas|cufft|curand|cusolver|cusparse|nvrtc|Qt6|hdf5|matio)[^ ]*\.so'; then
+          readelf -d dist/dsi_studio.glnxa64 > /tmp/dsi_dyn.txt
+          if grep -Eq 'lib(cudart|cublas|cufft|curand|cusolver|cusparse|nvrtc|Qt6|hdf5|matio)[^ ]*\.so' /tmp/dsi_dyn.txt; then
             echo "ERROR: Unexpected dynamic dependency found in dsi_studio.glnxa64!" >&2
             exit 1
           fi
