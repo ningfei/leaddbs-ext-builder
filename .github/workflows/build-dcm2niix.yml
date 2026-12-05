@@ -1,0 +1,270 @@
+name: Build dcm2niix
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Upstream rordenlab/dcm2niix branch, tag, or commit"
+        required: true
+        default: "development"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  resolve-ref:
+    runs-on: ubuntu-latest
+    outputs:
+      commit_sha: ${{ steps.resolve.outputs.commit_sha }}
+      short_sha: ${{ steps.resolve.outputs.short_sha }}
+    steps:
+      - name: Resolve upstream commit SHA
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_REF: ${{ inputs.ref }}
+        run: |
+          SHA="$(gh api "repos/rordenlab/dcm2niix/commits/${UPSTREAM_REF}" --jq '.sha')"
+          SHORT="${SHA:0:7}"
+          echo "Resolved rordenlab/dcm2niix@${UPSTREAM_REF} -> ${SHA} (${SHORT})"
+          echo "commit_sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT}" >> "$GITHUB_OUTPUT"
+
+  build-macos:
+    needs: resolve-ref
+    runs-on: macos-14
+    outputs:
+      version: ${{ steps.smoke.outputs.version }}
+    steps:
+      - name: Checkout builder scripts
+        uses: actions/checkout@v4
+
+      - name: Checkout dcm2niix
+        uses: actions/checkout@v4
+        with:
+          repository: rordenlab/dcm2niix
+          ref: ${{ needs.resolve-ref.outputs.commit_sha }}
+          path: src
+
+      - name: Ensure Ninja is installed
+        run: |
+          if ! command -v ninja >/dev/null 2>&1; then
+            brew install ninja
+          fi
+
+      - name: Build x86_64 and arm64
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          for arch in x86_64 arm64; do
+            cmake -GNinja -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_INSTALL_PREFIX="$PWD/release/${arch}" \
+              -DCMAKE_OSX_ARCHITECTURES="${arch}" \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+              -DUSE_JPEGLS=ON \
+              -DUSE_OPENJPEG=Github \
+              -DZLIB_IMPLEMENTATION=Cloudflare \
+              -B "build/${arch}" src
+            cmake --build "build/${arch}" --parallel
+            cmake --install "build/${arch}"
+            strip -Sx "release/${arch}/bin/dcm2niix"
+          done
+
+          cp release/x86_64/bin/dcm2niix dist/dcm2niix.maci64
+          cp release/arm64/bin/dcm2niix dist/dcm2niix.maca64
+
+      - name: Verify static dependencies and smoke test
+        id: smoke
+        run: |
+          set -euo pipefail
+          bash scripts/check-macos-deps.sh dist/dcm2niix.maci64 x86_64 11.0
+          bash scripts/check-macos-deps.sh dist/dcm2niix.maca64 arm64 11.0
+
+          VER_OUT="$(./dist/dcm2niix.maca64 -v 2>&1 || true)"
+          echo "$VER_OUT"
+          echo "$VER_OUT" | grep -q "JP2:OpenJPEG"
+          echo "$VER_OUT" | grep -q "JP-LS:CharLS"
+
+          VERSION="$(echo "$VER_OUT" | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)"
+          if [ -z "$VERSION" ]; then
+            VERSION="${{ needs.resolve-ref.outputs.short_sha }}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload macOS binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: dcm2niix-macos
+          path: |
+            dist/dcm2niix.maci64
+            dist/dcm2niix.maca64
+
+  build-linux:
+    needs: resolve-ref
+    runs-on: ubuntu-latest
+    container:
+      image: quay.io/pypa/manylinux2014_x86_64
+    steps:
+      - name: Checkout builder scripts
+        uses: actions/checkout@v4
+
+      - name: Checkout dcm2niix
+        uses: actions/checkout@v4
+        with:
+          repository: rordenlab/dcm2niix
+          ref: ${{ needs.resolve-ref.outputs.commit_sha }}
+          path: src
+
+      - name: Build Linux x86_64
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          if command -v ninja >/dev/null 2>&1; then
+            GEN=(-G Ninja)
+          else
+            GEN=(-G "Unix Makefiles")
+          fi
+
+          cmake "${GEN[@]}" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/release" \
+            -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++" \
+            -DUSE_JPEGLS=ON \
+            -DUSE_OPENJPEG=Github \
+            -DZLIB_IMPLEMENTATION=Cloudflare \
+            -B build src
+          cmake --build build --parallel
+          cmake --install build
+
+          strip -sx release/bin/dcm2niix
+          cp release/bin/dcm2niix dist/dcm2niix.glnxa64
+
+      - name: Verify static dependencies and smoke test
+        run: |
+          set -euo pipefail
+          bash scripts/check-linux-deps.sh dist/dcm2niix.glnxa64 2.17
+
+          VER_OUT="$(./dist/dcm2niix.glnxa64 -v 2>&1 || true)"
+          echo "$VER_OUT"
+          echo "$VER_OUT" | grep -q "JP2:OpenJPEG"
+          echo "$VER_OUT" | grep -q "JP-LS:CharLS"
+
+      - name: Upload Linux binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: dcm2niix-linux
+          path: dist/dcm2niix.glnxa64
+
+  build-windows:
+    needs: resolve-ref
+    runs-on: windows-latest
+    steps:
+      - name: Checkout builder scripts
+        uses: actions/checkout@v4
+
+      - name: Checkout dcm2niix
+        uses: actions/checkout@v4
+        with:
+          repository: rordenlab/dcm2niix
+          ref: ${{ needs.resolve-ref.outputs.commit_sha }}
+          path: src
+
+      - name: Setup MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build Windows x86_64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          cmake -GNinja -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_INSTALL_PREFIX="$PWD/release" `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DUSE_JPEGLS=ON `
+            -DUSE_OPENJPEG=Github `
+            -DZLIB_IMPLEMENTATION=Cloudflare `
+            -B build src
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cmake --install build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Copy-Item release/bin/dcm2niix.exe dist/dcm2niix.exe
+
+      - name: Verify static CRT and smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          pwsh -File scripts/check-windows-deps.ps1 -Binary dist/dcm2niix.exe
+
+          $verOut = (& .\dist\dcm2niix.exe -v 2>&1) -join "`n"
+          Write-Host $verOut
+          if ($verOut -notmatch "JP2:OpenJPEG" -or $verOut -notmatch "JP-LS:CharLS") {
+            Write-Error "Missing OpenJPEG or CharLS support in dcm2niix.exe"
+            exit 1
+          }
+
+      - name: Upload Windows binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: dcm2niix-windows
+          path: dist/dcm2niix.exe
+
+  release:
+    needs: [resolve-ref, build-macos, build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dcm2niix-*
+          path: pack
+          merge-multiple: true
+
+      - name: Package dcm2niix.zip
+        run: |
+          set -euo pipefail
+          ls -la pack
+          chmod 755 pack/dcm2niix.glnxa64 pack/dcm2niix.maca64 pack/dcm2niix.maci64
+          (cd pack && zip -9 ../dcm2niix.zip dcm2niix.glnxa64 dcm2niix.maca64 dcm2niix.maci64 dcm2niix.exe)
+          unzip -l dcm2niix.zip
+
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: dcm2niix
+          VERSION: ${{ needs.build-macos.outputs.version }}
+          FULL_SHA: ${{ needs.resolve-ref.outputs.commit_sha }}
+          SHORT_SHA: ${{ needs.resolve-ref.outputs.short_sha }}
+          UPSTREAM_REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"
+
+          TITLE="dcm2niix (${VERSION} @ ${SHORT_SHA})"
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat <<EOF > release-notes.md
+          - Upstream: [rordenlab/dcm2niix@${SHORT_SHA}](https://github.com/rordenlab/dcm2niix/commit/${FULL_SHA}) (\`${UPSTREAM_REF}\`)
+          - Workflow: [Run #${GITHUB_RUN_NUMBER}](${RUN_URL})
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md
+            gh release upload "$TAG" dcm2niix.zip --clobber
+          else
+            gh release create "$TAG" dcm2niix.zip --title "$TITLE" --notes-file release-notes.md
+          fi

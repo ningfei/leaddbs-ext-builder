@@ -1,0 +1,321 @@
+name: Build ANTs
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Upstream ANTsX/ANTs branch, tag, or commit"
+        required: true
+        default: "main"
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  ANTS_BINARIES: "AverageImages ConvertTransformFile N4BiasFieldCorrection PrintHeader ResampleImageBySpacing antsApplyTransforms antsApplyTransformsToPoints antsRegistration"
+
+jobs:
+  resolve-ref:
+    runs-on: ubuntu-latest
+    outputs:
+      commit_sha: ${{ steps.resolve.outputs.commit_sha }}
+      short_sha: ${{ steps.resolve.outputs.short_sha }}
+    steps:
+      - name: Resolve upstream commit SHA
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_REF: ${{ inputs.ref }}
+        run: |
+          SHA="$(gh api "repos/ANTsX/ANTs/commits/${UPSTREAM_REF}" --jq '.sha')"
+          SHORT="${SHA:0:7}"
+          echo "Resolved ANTsX/ANTs@${UPSTREAM_REF} -> ${SHA} (${SHORT})"
+          echo "commit_sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT}" >> "$GITHUB_OUTPUT"
+
+  build-macos:
+    needs: resolve-ref
+    runs-on: macos-14
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            ext: maca64
+          - arch: x86_64
+            ext: maci64
+    steps:
+      - name: Checkout builder scripts
+        uses: actions/checkout@v4
+
+      - name: Checkout ANTs
+        uses: actions/checkout@v4
+        with:
+          repository: ANTsX/ANTs
+          ref: ${{ needs.resolve-ref.outputs.commit_sha }}
+          fetch-depth: 0
+          path: src
+
+      - name: Ensure Ninja is installed
+        run: |
+          if ! command -v ninja >/dev/null 2>&1; then
+            brew install ninja
+          fi
+
+      - name: Build ANTs (${{ matrix.arch }})
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          cmake -GNinja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/release" \
+            -DCMAKE_OSX_ARCHITECTURES="${{ matrix.arch }}" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_TESTING=OFF \
+            -DRUN_LONG_TESTS=OFF \
+            -DRUN_SHORT_TESTS=OFF \
+            -DUSE_VTK=OFF \
+            -DANTS_USE_QT=OFF \
+            -DBUILD_ALL_ANTS_APPS=OFF \
+            -B build src
+          cmake --build build --parallel
+          cmake --install build/ANTS-build
+
+          for bin in $ANTS_BINARIES; do
+            src_bin="release/bin/${bin}"
+            if [ ! -f "$src_bin" ]; then
+              echo "ERROR: Expected binary not found: $src_bin" >&2
+              exit 1
+            fi
+            strip -Sx "$src_bin"
+            cp "$src_bin" "dist/${bin}.${{ matrix.ext }}"
+          done
+
+      - name: Verify static dependencies and smoke test
+        run: |
+          set -euo pipefail
+          for bin in $ANTS_BINARIES; do
+            bash scripts/check-macos-deps.sh "dist/${bin}.${{ matrix.ext }}" "${{ matrix.arch }}" 11.0
+          done
+
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            ./dist/antsRegistration.maca64 --version
+          fi
+
+      - name: Upload macOS (${{ matrix.arch }}) binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: ants-macos-${{ matrix.arch }}
+          path: dist/*
+
+  build-linux:
+    needs: resolve-ref
+    runs-on: ubuntu-latest
+    container:
+      image: quay.io/pypa/manylinux_2_28_x86_64
+    outputs:
+      version: ${{ steps.smoke.outputs.version }}
+    steps:
+      - name: Checkout builder scripts
+        uses: actions/checkout@v4
+
+      - name: Checkout ANTs
+        uses: actions/checkout@v4
+        with:
+          repository: ANTsX/ANTs
+          ref: ${{ needs.resolve-ref.outputs.commit_sha }}
+          fetch-depth: 0
+          path: src
+
+      - name: Build ANTs (Linux x86_64)
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          if command -v ninja >/dev/null 2>&1; then
+            GEN=(-G Ninja)
+          else
+            GEN=(-G "Unix Makefiles")
+          fi
+
+          cmake "${GEN[@]}" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/release" \
+            -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_TESTING=OFF \
+            -DRUN_LONG_TESTS=OFF \
+            -DRUN_SHORT_TESTS=OFF \
+            -DUSE_VTK=OFF \
+            -DANTS_USE_QT=OFF \
+            -DBUILD_ALL_ANTS_APPS=OFF \
+            -B build src
+          cmake --build build --parallel
+          cmake --install build/ANTS-build
+
+          for bin in $ANTS_BINARIES; do
+            src_bin="release/bin/${bin}"
+            if [ ! -f "$src_bin" ]; then
+              echo "ERROR: Expected binary not found: $src_bin" >&2
+              exit 1
+            fi
+            strip -sx "$src_bin"
+            cp "$src_bin" "dist/${bin}.glnxa64"
+          done
+
+      - name: Verify static dependencies and smoke test
+        id: smoke
+        run: |
+          set -euo pipefail
+          for bin in $ANTS_BINARIES; do
+            bash scripts/check-linux-deps.sh "dist/${bin}.glnxa64" 2.28
+          done
+
+          VER_OUT="$(./dist/antsRegistration.glnxa64 --version 2>&1)"
+          echo "$VER_OUT"
+          VERSION="$(echo "$VER_OUT" | sed -n 's/^ANTs Version: *//p' | head -n 1 | cut -d- -f1 || true)"
+          if [ -z "$VERSION" ]; then
+            VERSION="${{ needs.resolve-ref.outputs.short_sha }}"
+          elif [[ "$VERSION" != v* ]]; then
+            VERSION="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Linux binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: ants-linux
+          path: dist/*
+
+  build-windows:
+    needs: resolve-ref
+    runs-on: windows-latest
+    steps:
+      - name: Checkout builder scripts
+        uses: actions/checkout@v4
+
+      - name: Checkout ANTs to short path
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path C:\a | Out-Null
+          git clone https://github.com/ANTsX/ANTs.git C:\a\s
+          git -C C:\a\s checkout ${{ needs.resolve-ref.outputs.commit_sha }}
+
+      - name: Setup MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build ANTs (Windows x86_64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          cmake -GNinja -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_INSTALL_PREFIX="C:/a/r" `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DCMAKE_C_FLAGS_RELEASE="/MT /O2 /Ob2 /DNDEBUG" `
+            -DCMAKE_CXX_FLAGS_RELEASE="/MT /O2 /Ob2 /DNDEBUG" `
+            -DBUILD_SHARED_LIBS=OFF `
+            -DBUILD_TESTING=OFF `
+            -DRUN_LONG_TESTS=OFF `
+            -DRUN_SHORT_TESTS=OFF `
+            -DUSE_VTK=OFF `
+            -DANTS_USE_QT=OFF `
+            -DBUILD_ALL_ANTS_APPS=OFF `
+            -B C:/a/b C:/a/s
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cmake --build C:/a/b --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cmake --install C:/a/b/ANTS-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          foreach ($bin in $env:ANTS_BINARIES.Split(" ")) {
+            $srcBin = "C:\a\r\bin\${bin}.exe"
+            if (-not (Test-Path $srcBin)) {
+              Write-Error "Expected binary not found: $srcBin"
+              exit 1
+            }
+            Copy-Item $srcBin "dist/${bin}.exe"
+          }
+
+      - name: Verify static CRT and smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($bin in $env:ANTS_BINARIES.Split(" ")) {
+            pwsh -File scripts/check-windows-deps.ps1 -Binary "dist/${bin}.exe"
+          }
+          & .\dist\antsRegistration.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: ants-windows
+          path: dist/*
+
+  release:
+    needs: [resolve-ref, build-macos, build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ants-*
+          path: pack
+          merge-multiple: true
+
+      - name: Package ANTs.zip
+        run: |
+          set -euo pipefail
+          ls -la pack
+          for bin in $ANTS_BINARIES; do
+            for ext in glnxa64 maca64 maci64 exe; do
+              if [ ! -f "pack/${bin}.${ext}" ]; then
+                echo "ERROR: Missing pack/${bin}.${ext}" >&2
+                exit 1
+              fi
+            done
+          done
+
+          chmod 755 pack/*.glnxa64 pack/*.maca64 pack/*.maci64
+          (cd pack && zip -9 ../ANTs.zip *)
+          unzip -l ANTs.zip
+
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ANTs
+          VERSION: ${{ needs.build-linux.outputs.version }}
+          FULL_SHA: ${{ needs.resolve-ref.outputs.commit_sha }}
+          SHORT_SHA: ${{ needs.resolve-ref.outputs.short_sha }}
+          UPSTREAM_REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"
+
+          TITLE="ANTs (${VERSION} @ ${SHORT_SHA})"
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat <<EOF > release-notes.md
+          - Upstream: [ANTsX/ANTs@${SHORT_SHA}](https://github.com/ANTsX/ANTs/commit/${FULL_SHA}) (\`${UPSTREAM_REF}\`)
+          - Workflow: [Run #${GITHUB_RUN_NUMBER}](${RUN_URL})
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md
+            gh release upload "$TAG" ANTs.zip --clobber
+          else
+            gh release create "$TAG" ANTs.zip --title "$TITLE" --notes-file release-notes.md
+          fi
