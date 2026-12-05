@@ -33,7 +33,7 @@ jobs:
 
   build-macos:
     needs: resolve-ref
-    runs-on: macos-14
+    runs-on: macos-15
     outputs:
       version: ${{ steps.smoke.outputs.version }}
     steps:
@@ -104,8 +104,6 @@ jobs:
   build-linux:
     needs: resolve-ref
     runs-on: ubuntu-latest
-    container:
-      image: quay.io/pypa/manylinux2014_x86_64
     steps:
       - name: Checkout builder scripts
         uses: actions/checkout@v4
@@ -117,39 +115,45 @@ jobs:
           ref: ${{ needs.resolve-ref.outputs.commit_sha }}
           path: src
 
-      - name: Build Linux x86_64
+      - name: Build and verify Linux x86_64 in manylinux2014
         run: |
           set -euo pipefail
           mkdir -p dist
+          docker run --rm \
+            -v "$PWD:/work" \
+            -w /work \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            quay.io/pypa/manylinux2014_x86_64 \
+            bash -euo pipefail -c '
+              if command -v ninja >/dev/null 2>&1; then
+                GEN=(-G Ninja)
+              else
+                GEN=(-G "Unix Makefiles")
+              fi
 
-          if command -v ninja >/dev/null 2>&1; then
-            GEN=(-G Ninja)
-          else
-            GEN=(-G "Unix Makefiles")
-          fi
+              cmake "${GEN[@]}" -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_INSTALL_PREFIX=/work/release \
+                -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++" \
+                -DUSE_JPEGLS=ON \
+                -DUSE_OPENJPEG=Github \
+                -DZLIB_IMPLEMENTATION=Cloudflare \
+                -B /work/build /work/src
+              cmake --build /work/build --parallel
+              cmake --install /work/build
 
-          cmake "${GEN[@]}" -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX="$PWD/release" \
-            -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++" \
-            -DUSE_JPEGLS=ON \
-            -DUSE_OPENJPEG=Github \
-            -DZLIB_IMPLEMENTATION=Cloudflare \
-            -B build src
-          cmake --build build --parallel
-          cmake --install build
+              strip -sx /work/release/bin/dcm2niix
+              cp /work/release/bin/dcm2niix /work/dist/dcm2niix.glnxa64
 
-          strip -sx release/bin/dcm2niix
-          cp release/bin/dcm2niix dist/dcm2niix.glnxa64
+              bash /work/scripts/check-linux-deps.sh /work/dist/dcm2niix.glnxa64 2.17
 
-      - name: Verify static dependencies and smoke test
-        run: |
-          set -euo pipefail
-          bash scripts/check-linux-deps.sh dist/dcm2niix.glnxa64 2.17
+              VER_OUT="$(/work/dist/dcm2niix.glnxa64 -v 2>&1 || true)"
+              echo "$VER_OUT"
+              echo "$VER_OUT" | grep -q "JP2:OpenJPEG"
+              echo "$VER_OUT" | grep -q "JP-LS:CharLS"
 
-          VER_OUT="$(./dist/dcm2niix.glnxa64 -v 2>&1 || true)"
-          echo "$VER_OUT"
-          echo "$VER_OUT" | grep -q "JP2:OpenJPEG"
-          echo "$VER_OUT" | grep -q "JP-LS:CharLS"
+              chown -R "${HOST_UID}:${HOST_GID}" /work/dist /work/build /work/release
+            '
 
       - name: Upload Linux binary
         uses: actions/upload-artifact@v4
@@ -206,11 +210,13 @@ jobs:
           pwsh -File scripts/check-windows-deps.ps1 -Binary dist/dcm2niix.exe
 
           $verOut = (& .\dist\dcm2niix.exe -v 2>&1) -join "`n"
+          $global:LASTEXITCODE = 0
           Write-Host $verOut
           if ($verOut -notmatch "JP2:OpenJPEG" -or $verOut -notmatch "JP-LS:CharLS") {
             Write-Error "Missing OpenJPEG or CharLS support in dcm2niix.exe"
             exit 1
           }
+          exit 0
 
       - name: Upload Windows binary
         uses: actions/upload-artifact@v4
