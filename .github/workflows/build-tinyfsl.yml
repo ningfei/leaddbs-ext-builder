@@ -232,6 +232,7 @@ jobs:
               -DCMAKE_BUILD_TYPE=Release \
               -DCUDA_ARCH=all \
               -DCUDAToolkit_ROOT="/usr/local/cuda-12.6" \
+              -DCMAKE_CUDA_FLAGS="-allow-unsupported-compiler" \
               -DBLAS_LIBRARIES="$DEPS/lib/libopenblas.a;-pthread;-lm;-ldl" \
               -DTIPL_DIR="$PWD/src/fsl/include/TIPL" \
               -DZLIB_INCLUDE_DIR="$DEPS/include" \
@@ -358,6 +359,7 @@ jobs:
               -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
               -DCUDA_ARCH=all `
               -DCUDAToolkit_ROOT="$cudaRoot" `
+              "-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" `
               -DBLAS_LIBRARIES="$DEPS/lib/openblas.lib" `
               -DTIPL_DIR="$PWD/src/fsl/include/TIPL" `
               -DZLIB_INCLUDE_DIR="$DEPS/include" `

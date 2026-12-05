@@ -253,7 +253,7 @@ jobs:
           if [ "$ENABLE_CUDA" = "true" ]; then
             export PATH="/usr/local/cuda-12.6/bin:$PATH"
             nvcc --version
-            CUDA_ARGS=(-DENABLE_CUDA=ON -DCUDAToolkit_ROOT="/usr/local/cuda-12.6")
+            CUDA_ARGS=(-DENABLE_CUDA=ON -DCUDAToolkit_ROOT="/usr/local/cuda-12.6" -DCMAKE_CUDA_FLAGS="-allow-unsupported-compiler")
           fi
 
           cmake -GNinja \
@@ -356,7 +356,7 @@ jobs:
             $cudaRoot = "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6"
             $env:PATH = "$cudaRoot\bin;$env:PATH"
             & nvcc --version
-            $cudaArgs = @("-DENABLE_CUDA=ON", "-DCUDAToolkit_ROOT=$cudaRoot")
+            $cudaArgs = @("-DENABLE_CUDA=ON", "-DCUDAToolkit_ROOT=$cudaRoot", "-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH")
           }
 
           cmake -GNinja `

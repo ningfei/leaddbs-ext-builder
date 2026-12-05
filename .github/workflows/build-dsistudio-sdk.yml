@@ -472,6 +472,7 @@ jobs:
           grep -q "16QtChartsGLWidget" /tmp/charts.sym
           rm -f /tmp/charts.sym
 
+          cd "$GITHUB_WORKSPACE"
           rm -rf "$WORK" /tmp/sdk-src
           tar -C /tmp -cf - dsistudio-sdk | zstd -T0 -19 -o "$GITHUB_WORKSPACE/sdk-linux-x64.tar.zst"
           ls -lh "$GITHUB_WORKSPACE/sdk-linux-x64.tar.zst"
