@@ -18,6 +18,7 @@ elseif(MSVC)
         $<$<COMPILE_LANGUAGE:CXX>:/wd4267>
         $<$<COMPILE_LANGUAGE:CXX>:/wd4804>
         $<$<COMPILE_LANGUAGE:CXX>:/utf-8>
+        $<$<COMPILE_LANGUAGE:CXX>:/bigobj>
     )
 endif()
 
