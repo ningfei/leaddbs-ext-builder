@@ -560,13 +560,19 @@ jobs:
         run: |
           set -euo pipefail
           CUDA_STATUS="No (CPU only)"
-          [ "$ENABLE_CUDA" = "true" ] && CUDA_STATUS="Yes (Static CUDA 12.6 on Linux/Windows)"
+          if [ "$ENABLE_CUDA" = "true" ]; then
+            CUDA_STATUS="Yes (Static CUDA 12.6 on Linux/Windows)"
+          fi
 
           PLUGIN_STATUS="No (standalone binaries; download \`tinyfsl.zip\` separately if needed)"
-          [ "$BUNDLE_TINYFSL" = "true" ] && PLUGIN_STATUS="Yes (\`plugin/\` bundled from \`tinyfsl\` release)"
+          if [ "$BUNDLE_TINYFSL" = "true" ]; then
+            PLUGIN_STATUS="Yes (\`plugin/\` bundled from \`tinyfsl\` release)"
+          fi
 
           DATA_STATUS="No (download \`dsistudio-data.zip\` separately if needed)"
-          [ "$BUNDLE_DATA" = "true" ] && DATA_STATUS="Yes (\`atlas/\`, \`tract/\`, \`unet/\`, \`ai/\` bundled from \`dsistudio-data\` release)"
+          if [ "$BUNDLE_DATA" = "true" ]; then
+            DATA_STATUS="Yes (\`atlas/\`, \`tract/\`, \`unet/\`, \`ai/\` bundled from \`dsistudio-data\` release)"
+          fi
 
           TITLE="DSI-Studio (${DSI_SHORT})"
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
