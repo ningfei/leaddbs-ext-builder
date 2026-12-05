@@ -181,7 +181,7 @@ jobs:
           unzip -q -o /tmp/ninja.zip -d /usr/local/bin && chmod 755 /usr/local/bin/ninja && rm -f /tmp/ninja.zip
 
           if [ "$ENABLE_CUDA" = "true" ]; then
-            yum install -y gcc-toolset-13-gcc-c++ || yum install -y gcc-toolset-12-gcc-c++
+            yum install -y gcc-toolset-11-gcc-c++ || yum install -y gcc-toolset-12-gcc-c++
             yum-config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/cuda-rhel8.repo
             yum install -y cuda-nvcc-12-6 cuda-cudart-devel-12-6 cuda-cccl-12-6 libcublas-devel-12-6
           fi
@@ -229,8 +229,8 @@ jobs:
           if [ "$ENABLE_CUDA" = "true" ]; then
             export PATH="/usr/local/cuda-12.6/bin:$PATH"
             nvcc --version
-            if [ -x /opt/rh/gcc-toolset-13/root/usr/bin/g++ ]; then
-              CUDA_HOST_CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
+            if [ -x /opt/rh/gcc-toolset-11/root/usr/bin/g++ ]; then
+              CUDA_HOST_CXX="/opt/rh/gcc-toolset-11/root/usr/bin/g++"
             elif [ -x /opt/rh/gcc-toolset-12/root/usr/bin/g++ ]; then
               CUDA_HOST_CXX="/opt/rh/gcc-toolset-12/root/usr/bin/g++"
             else
@@ -372,6 +372,8 @@ jobs:
               $vsCudaCmd = "`"$vsPath\Common7\Tools\VsDevCmd.bat`" -arch=x64 -host_arch=x64 -vcvars_ver=14.39"
             }
 
+            $ninjaDir = Split-Path (Get-Command ninja).Source -Parent
+            $cmakeDir = Split-Path (Get-Command cmake).Source -Parent
             $tiplDir = "$PWD/src/fsl/include/TIPL" -replace '\\', '/'
             $batLines = @(
               '@echo off',
@@ -383,11 +385,13 @@ jobs:
               'set "VCINSTALLDIR="',
               'set "VCToolsInstallDir="',
               'set "VCToolsVersion="',
+              "set `"PATH=C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;$cmakeDir;$ninjaDir`"",
               "call $vsCudaCmd",
               'if errorlevel 1 exit /b 1',
               'set "PATH=C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.6\bin;%PATH%"',
+              'set "NVCC_PREPEND_FLAGS=--use-local-env -allow-unsupported-compiler"',
               'where cl',
-              "cmake -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCUDA_ARCH=all `"-DCUDAToolkit_ROOT=$cudaRoot`" `"-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`" `"-DBLAS_LIBRARIES=$DEPS/lib/openblas.lib`" `"-DTIPL_DIR=$tiplDir`" `"-DZLIB_INCLUDE_DIR=$DEPS/include`" `"-DZLIB_LIBRARY=$DEPS/lib/zlib.lib`" -S src/eddy -B build_eddy_cuda",
+              "cmake -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCUDA_ARCH=all `"-DCUDAToolkit_ROOT=$cudaRoot`" `"-DCMAKE_CUDA_FLAGS=--use-local-env -allow-unsupported-compiler -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`" `"-DBLAS_LIBRARIES=$DEPS/lib/openblas.lib`" `"-DTIPL_DIR=$tiplDir`" `"-DZLIB_INCLUDE_DIR=$DEPS/include`" `"-DZLIB_LIBRARY=$DEPS/lib/zlib.lib`" -S src/eddy -B build_eddy_cuda",
               'if errorlevel 1 exit /b 1',
               'cmake --build build_eddy_cuda --config Release --parallel',
               'if errorlevel 1 exit /b 1'

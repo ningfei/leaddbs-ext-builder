@@ -227,7 +227,7 @@ jobs:
           unzip -q -o /tmp/ninja.zip -d /usr/local/bin && chmod 755 /usr/local/bin/ninja && rm -f /tmp/ninja.zip
 
           if [ "$ENABLE_CUDA" = "true" ]; then
-            yum install -y gcc-toolset-13-gcc-c++ || yum install -y gcc-toolset-12-gcc-c++
+            yum install -y gcc-toolset-11-gcc-c++ || yum install -y gcc-toolset-12-gcc-c++
             yum-config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/cuda-rhel8.repo
             yum install -y cuda-nvcc-12-6 cuda-cudart-devel-12-6 cuda-cccl-12-6
           fi
@@ -254,8 +254,8 @@ jobs:
           if [ "$ENABLE_CUDA" = "true" ]; then
             export PATH="/usr/local/cuda-12.6/bin:$PATH"
             nvcc --version
-            if [ -x /opt/rh/gcc-toolset-13/root/usr/bin/g++ ]; then
-              CUDA_HOST_CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
+            if [ -x /opt/rh/gcc-toolset-11/root/usr/bin/g++ ]; then
+              CUDA_HOST_CXX="/opt/rh/gcc-toolset-11/root/usr/bin/g++"
             elif [ -x /opt/rh/gcc-toolset-12/root/usr/bin/g++ ]; then
               CUDA_HOST_CXX="/opt/rh/gcc-toolset-12/root/usr/bin/g++"
             else
