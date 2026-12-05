@@ -741,10 +741,6 @@ jobs:
         run: |
           set -euo pipefail
           ls -lh dist/
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -f "$TAG" "$GITHUB_SHA"
-          git push -f origin "refs/tags/$TAG"
 
           TITLE="DSI-Studio Static SDK (Qt ${QT_VER} / HDF5 ${HDF5_VER} / MATIO ${MATIO_VER})"
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
@@ -758,14 +754,14 @@ jobs:
           | libaec (SZIP) | \`${LIBAEC_VER}\` | Static (\`libszip.a\` / \`libszip.lib\`) |
           | HDF5 | \`${HDF5_VER}\` | Static C library with deflate + szip |
           | MATIO | \`${MATIO_VER}\` | Static, \`MAT_FT_MAT73\` default |
-          | OpenBLAS | \`${OPENBLAS_VER}\` | Static pure-C + f2c LAPACK, \`DYNAMIC_ARCH=ON\` (Linux & Windows) |
+          | OpenBLAS | \`${OPENBLAS_VER}\` | Static pure-C + f2c LAPACK (\`DYNAMIC_ARCH=ON\` on Linux, native x64 on Windows) |
 
           - Workflow: [Run #${GITHUB_RUN_NUMBER}](${RUN_URL})
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md
+            gh release edit "$TAG" --target "$GITHUB_SHA" --title "$TITLE" --notes-file release-notes.md
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "$TITLE" --notes-file release-notes.md
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TITLE" --notes-file release-notes.md
           fi

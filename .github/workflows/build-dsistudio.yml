@@ -453,11 +453,6 @@ jobs:
           BUNDLE_DATA: ${{ inputs.bundle_data }}
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -f "$TAG" "$GITHUB_SHA"
-          git push -f origin "refs/tags/$TAG"
-
           CUDA_STATUS="No (CPU only)"
           [ "$ENABLE_CUDA" = "true" ] && CUDA_STATUS="Yes (Static CUDA 12.6 on Linux/Windows)"
 
@@ -483,8 +478,8 @@ jobs:
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md
+            gh release edit "$TAG" --target "$GITHUB_SHA" --title "$TITLE" --notes-file release-notes.md
             gh release upload "$TAG" dsistudio.zip --clobber
           else
-            gh release create "$TAG" dsistudio.zip --title "$TITLE" --notes-file release-notes.md
+            gh release create "$TAG" dsistudio.zip --target "$GITHUB_SHA" --title "$TITLE" --notes-file release-notes.md
           fi
