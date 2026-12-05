@@ -106,6 +106,7 @@ jobs:
           echo "=== 4/4 Building MATIO ${MATIO_VER} (default v7.3) ==="
           curl -fsSL --retry 5 "https://github.com/tbeu/matio/releases/download/v${MATIO_VER}/matio-${MATIO_VER}.tar.gz" -o matio.tar.gz
           tar xzf matio.tar.gz
+          : > "matio-${MATIO_VER}/cmake/tools.cmake"
           cmake "${COMMON_CMAKE[@]}" \
             -DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON \
             -DMATIO_SHARED=OFF \
@@ -113,9 +114,10 @@ jobs:
             -DMATIO_MAT73=ON \
             -DMATIO_WITH_HDF5=ON \
             -DMATIO_WITH_ZLIB=ON \
-            -DMATIO_DEFAULT_FILE_VERSION=7.3 \
+            -DMATIO_DEFAULT_FILE_VERSION="7.3" \
             -DMATIO_BUILD_TESTING=OFF \
             -DHDF5_USE_STATIC_LIBRARIES=ON \
+            -DHDF5_INCLUDE_DIRS="$DEPS/include" \
             -DZLIB_INCLUDE_DIR="$DEPS/include" \
             -DZLIB_LIBRARY="$DEPS/lib/libz.a" \
             -S "matio-${MATIO_VER}" -B build-matio
@@ -328,6 +330,7 @@ jobs:
           echo "=== 4/5 Building MATIO ${MATIO_VER} (default v7.3) ==="
           curl -fsSL --retry 5 "https://github.com/tbeu/matio/releases/download/v${MATIO_VER}/matio-${MATIO_VER}.tar.gz" -o matio.tar.gz
           tar xzf matio.tar.gz
+          : > "matio-${MATIO_VER}/cmake/tools.cmake"
           cmake "${COMMON_CMAKE[@]}" \
             -DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON \
             -DMATIO_SHARED=OFF \
@@ -335,9 +338,10 @@ jobs:
             -DMATIO_MAT73=ON \
             -DMATIO_WITH_HDF5=ON \
             -DMATIO_WITH_ZLIB=ON \
-            -DMATIO_DEFAULT_FILE_VERSION=7.3 \
+            -DMATIO_DEFAULT_FILE_VERSION="7.3" \
             -DMATIO_BUILD_TESTING=OFF \
             -DHDF5_USE_STATIC_LIBRARIES=ON \
+            -DHDF5_INCLUDE_DIRS="$DEPS/include" \
             -DZLIB_INCLUDE_DIR="$DEPS/include" \
             -DZLIB_LIBRARY="$DEPS/lib/libz.a" \
             -S "matio-${MATIO_VER}" -B build-matio
@@ -541,17 +545,19 @@ jobs:
           Write-Host "=== 4/5 Building MATIO $env:MATIO_VER (default v7.3) ==="
           curl.exe -fsSL --retry 5 "https://github.com/tbeu/matio/releases/download/v$env:MATIO_VER/matio-$env:MATIO_VER.tar.gz" -o matio.tar.gz
           tar -xzf matio.tar.gz
+          [IO.File]::WriteAllText("$WORK/matio-$env:MATIO_VER/cmake/tools.cmake", "")
           cmake @commonCmake `
-            -DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON `
-            -DMATIO_SHARED=OFF `
-            -DMATIO_MAT73=ON `
-            -DMATIO_WITH_HDF5=ON `
-            -DMATIO_WITH_ZLIB=ON `
-            -DMATIO_DEFAULT_FILE_VERSION=7.3 `
-            -DMATIO_BUILD_TESTING=OFF `
-            -DHDF5_USE_STATIC_LIBRARIES=ON `
-            -DZLIB_INCLUDE_DIR="$DEPS/include" `
-            -DZLIB_LIBRARY="$DEPS/lib/zlib.lib" `
+            "-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON" `
+            "-DMATIO_SHARED=OFF" `
+            "-DMATIO_MAT73=ON" `
+            "-DMATIO_WITH_HDF5=ON" `
+            "-DMATIO_WITH_ZLIB=ON" `
+            "-DMATIO_DEFAULT_FILE_VERSION=7.3" `
+            "-DMATIO_BUILD_TESTING=OFF" `
+            "-DHDF5_USE_STATIC_LIBRARIES=ON" `
+            "-DHDF5_INCLUDE_DIRS=$DEPS/include" `
+            "-DZLIB_INCLUDE_DIR=$DEPS/include" `
+            "-DZLIB_LIBRARY=$DEPS/lib/zlib.lib" `
             -S "matio-$env:MATIO_VER" -B build-matio
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-matio --parallel
