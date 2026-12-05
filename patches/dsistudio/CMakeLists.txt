@@ -32,6 +32,7 @@ set(MATIO_INCLUDE_DIR "" CACHE PATH "Path to MATIO include directory")
 set(MATIO_LIBRARY "" CACHE FILEPATH "Path to MATIO static library")
 set(HDF5_LIBRARY "" CACHE FILEPATH "Path to HDF5 static library")
 set(SZIP_LIBRARY "" CACHE FILEPATH "Path to SZIP/libaec static library")
+set(PREBUILT_CUDA_LIB "" CACHE FILEPATH "Optional prebuilt static library for cuda/*.cu")
 
 if(NOT MATIO_LIBRARY)
     message(FATAL_ERROR "MATIO_LIBRARY path must be specified")
@@ -60,13 +61,17 @@ find_package(OpenGL REQUIRED)
 find_package(Qt6 COMPONENTS Core Gui OpenGL OpenGLWidgets Charts Network Widgets Svg REQUIRED)
 
 if(ENABLE_CUDA)
-    if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES OR CMAKE_CUDA_ARCHITECTURES STREQUAL "")
-        set(CMAKE_CUDA_ARCHITECTURES "60;61;70;75;80;86;89;90-real;90-virtual" CACHE STRING "CUDA architectures" FORCE)
+    if(PREBUILT_CUDA_LIB)
+        find_package(CUDAToolkit REQUIRED)
+    else()
+        if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES OR CMAKE_CUDA_ARCHITECTURES STREQUAL "")
+            set(CMAKE_CUDA_ARCHITECTURES "60;61;70;75;80;86;89;90-real;90-virtual" CACHE STRING "CUDA architectures" FORCE)
+        endif()
+        enable_language(CUDA)
+        find_package(CUDAToolkit REQUIRED)
+        set(CMAKE_CUDA_STANDARD 17)
+        set(CMAKE_CUDA_STANDARD_REQUIRED ON)
     endif()
-    enable_language(CUDA)
-    find_package(CUDAToolkit REQUIRED)
-    set(CMAKE_CUDA_STANDARD 17)
-    set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 endif()
 
 set(CMAKE_AUTOUIC_SEARCH_PATHS
@@ -104,7 +109,7 @@ elseif(APPLE)
     set(DSI_STUDIO_EXEC MACOSX_BUNDLE)
 endif()
 
-if(ENABLE_CUDA)
+if(ENABLE_CUDA AND NOT PREBUILT_CUDA_LIB)
     file(GLOB DSI_STUDIO_CUDA CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/cuda/*.cu")
     list(SORT DSI_STUDIO_CUDA)
 endif()
@@ -130,13 +135,15 @@ target_compile_definitions(dsi_studio PRIVATE
 )
 
 if(ENABLE_CUDA)
-    set_property(TARGET dsi_studio PROPERTY CUDA_RUNTIME_LIBRARY Static)
     target_compile_definitions(dsi_studio PUBLIC TIPL_USE_CUDA)
-    target_compile_options(dsi_studio PRIVATE
-        $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda>
-        $<$<COMPILE_LANGUAGE:CUDA>:-allow-unsupported-compiler>
-        $<$<AND:$<COMPILE_LANGUAGE:CUDA>,$<CXX_COMPILER_ID:MSVC>>:-Xcompiler=/utf-8,/Zc:__cplusplus>
-    )
+    if(NOT PREBUILT_CUDA_LIB)
+        set_property(TARGET dsi_studio PROPERTY CUDA_RUNTIME_LIBRARY Static)
+        target_compile_options(dsi_studio PRIVATE
+            $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda>
+            $<$<COMPILE_LANGUAGE:CUDA>:-allow-unsupported-compiler>
+            $<$<AND:$<COMPILE_LANGUAGE:CUDA>,$<CXX_COMPILER_ID:MSVC>>:-Xcompiler=/utf-8,/Zc:__cplusplus>
+        )
+    endif()
 endif()
 
 target_include_directories(dsi_studio PUBLIC
@@ -171,5 +178,12 @@ target_link_libraries(dsi_studio PRIVATE
 )
 
 if(ENABLE_CUDA)
-    target_link_libraries(dsi_studio PRIVATE CUDA::cudart_static)
+    if(PREBUILT_CUDA_LIB)
+        if(MSVC)
+            target_link_options(dsi_studio PRIVATE "/WHOLEARCHIVE:${PREBUILT_CUDA_LIB}")
+        endif()
+        target_link_libraries(dsi_studio PRIVATE "${PREBUILT_CUDA_LIB}" CUDA::cudart_static)
+    else()
+        target_link_libraries(dsi_studio PRIVATE CUDA::cudart_static)
+    endif()
 endif()

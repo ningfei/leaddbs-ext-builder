@@ -362,9 +362,77 @@ jobs:
           $cudaArgs = @("-DENABLE_CUDA=OFF")
           if ($env:ENABLE_CUDA -eq "true") {
             $cudaRoot = "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6"
-            $env:PATH = "$cudaRoot\bin;$env:PATH"
-            & nvcc --version
-            $cudaArgs = @("-DENABLE_CUDA=ON", "-DCUDAToolkit_ROOT=$cudaRoot", "-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH")
+            & "$cudaRoot\bin\nvcc.exe" --version
+
+            $vs17 = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -latest -property installationPath
+            if ($vs17 -and (Test-Path "$vs17\Common7\Tools\VsDevCmd.bat")) {
+              Write-Host "Using preinstalled VS 2022 for CUDA kernels: $vs17"
+              $vsCudaCmd = "`"$vs17\Common7\Tools\VsDevCmd.bat`" -arch=x64 -host_arch=x64"
+            } else {
+              Write-Host "Installing CUDA-compatible MSVC 14.39 toolset into $vsPath..."
+              $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
+              $p = Start-Process -FilePath $installer -ArgumentList "modify --installPath `"$vsPath`" --add Microsoft.VisualStudio.Component.VC.14.39.17.9.x86.x64 --quiet --norestart --nocache" -Wait -PassThru
+              if ($p.ExitCode -ne 0) { throw "vs_installer failed with code $($p.ExitCode)" }
+              $vsCudaCmd = "`"$vsPath\Common7\Tools\VsDevCmd.bat`" -arch=x64 -host_arch=x64 -vcvars_ver=14.39"
+            }
+
+            $srcDir = ("$PWD/src" -replace '\\', '/')
+            $cudaProjectDir = "$env:RUNNER_TEMP\dsi_cuda_proj"
+            New-Item -ItemType Directory -Force -Path $cudaProjectDir | Out-Null
+            $cudaCmLines = @(
+              'cmake_minimum_required(VERSION 3.21)',
+              'project(dsi_cuda LANGUAGES CUDA CXX C)',
+              'set(CMAKE_CXX_STANDARD 17)',
+              'set(CMAKE_CXX_STANDARD_REQUIRED ON)',
+              'set(CMAKE_CUDA_STANDARD 17)',
+              'set(CMAKE_CUDA_STANDARD_REQUIRED ON)',
+              'set(CMAKE_CUDA_ARCHITECTURES "60;61;70;75;80;86;89;90-real;90-virtual" CACHE STRING "" FORCE)',
+              'find_package(CUDAToolkit REQUIRED)',
+              "file(GLOB DSI_CUDA_SRCS `"$srcDir/cuda/*.cu`")",
+              'list(SORT DSI_CUDA_SRCS)',
+              'add_library(dsi_cuda STATIC ${DSI_CUDA_SRCS})',
+              'set_property(TARGET dsi_cuda PROPERTY CUDA_RUNTIME_LIBRARY Static)',
+              'target_compile_definitions(dsi_cuda PUBLIC TIPL_USE_CUDA QT6_PATCH)',
+              "target_include_directories(dsi_cuda PUBLIC `"$srcDir/libs`" `"$srcDir/libs/dsi`" `"$srcDir/libs/tracking`" `"$srcDir/libs/mapping`" `"$srcDir/dicom`" `"$srcDir`" `"$srcDir/TIPL`")",
+              'target_compile_options(dsi_cuda PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda> $<$<COMPILE_LANGUAGE:CUDA>:-allow-unsupported-compiler> $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/utf-8,/Zc:__cplusplus>)',
+              'target_link_libraries(dsi_cuda PUBLIC CUDA::cudart_static)'
+            )
+            [IO.File]::WriteAllText("$cudaProjectDir\CMakeLists.txt", ($cudaCmLines -join "`r`n"))
+
+            $ninjaDir = Split-Path (Get-Command ninja).Source -Parent
+            $cmakeDir = Split-Path (Get-Command cmake).Source -Parent
+            $cudaProjPosix = ($cudaProjectDir -replace '\\', '/')
+            $cudaBuildDir = ("$PWD/build_cuda" -replace '\\', '/')
+            $batLines = @(
+              '@echo off',
+              'set "INCLUDE="',
+              'set "LIB="',
+              'set "LIBPATH="',
+              'set "VSCMD_VER="',
+              'set "VSINSTALLDIR="',
+              'set "VCINSTALLDIR="',
+              'set "VCToolsInstallDir="',
+              'set "VCToolsVersion="',
+              "set `"PATH=C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;$cmakeDir;$ninjaDir`"",
+              "call $vsCudaCmd",
+              'if errorlevel 1 exit /b 1',
+              'set "PATH=C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.6\bin;%PATH%"',
+              'set "NVCC_PREPEND_FLAGS=--use-local-env -allow-unsupported-compiler"',
+              'where cl',
+              "cmake -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `"-DCUDAToolkit_ROOT=$cudaRoot`" `"-DCMAKE_CUDA_FLAGS=--use-local-env -allow-unsupported-compiler -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`" -S `"$cudaProjPosix`" -B `"$cudaBuildDir`"",
+              'if errorlevel 1 exit /b 1',
+              "cmake --build `"$cudaBuildDir`" --config Release --parallel",
+              'if errorlevel 1 exit /b 1'
+            )
+            [IO.File]::WriteAllText("$env:RUNNER_TEMP\build_dsi_cuda.bat", ($batLines -join "`r`n"))
+            & cmd.exe /c "$env:RUNNER_TEMP\build_dsi_cuda.bat"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            $cudaArgs = @(
+              "-DENABLE_CUDA=ON",
+              "-DCUDAToolkit_ROOT=$cudaRoot",
+              "-DPREBUILT_CUDA_LIB=$cudaBuildDir/dsi_cuda.lib"
+            )
           }
 
           cmake -GNinja `
