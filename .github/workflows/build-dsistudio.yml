@@ -257,12 +257,41 @@ jobs:
             nvcc --version
             if [ -x /opt/rh/gcc-toolset-11/root/usr/bin/g++ ]; then
               CUDA_HOST_CXX="/opt/rh/gcc-toolset-11/root/usr/bin/g++"
+              CUDA_HOST_CC="/opt/rh/gcc-toolset-11/root/usr/bin/gcc"
             elif [ -x /opt/rh/gcc-toolset-12/root/usr/bin/g++ ]; then
               CUDA_HOST_CXX="/opt/rh/gcc-toolset-12/root/usr/bin/g++"
+              CUDA_HOST_CC="/opt/rh/gcc-toolset-12/root/usr/bin/gcc"
             else
               CUDA_HOST_CXX="$(command -v g++)"
+              CUDA_HOST_CC="$(command -v gcc)"
             fi
-            CUDA_ARGS=(-DENABLE_CUDA=ON -DCUDAToolkit_ROOT="/usr/local/cuda-12.6" -DCMAKE_CUDA_HOST_COMPILER="$CUDA_HOST_CXX" -DCMAKE_CUDA_FLAGS="-allow-unsupported-compiler")
+            mkdir -p cuda-sub
+            cat > cuda-sub/CMakeLists.txt <<'EOF'
+          cmake_minimum_required(VERSION 3.21)
+          project(dsi_cuda LANGUAGES CXX CUDA)
+          set(CMAKE_CXX_STANDARD 17)
+          set(CMAKE_CUDA_STANDARD 17)
+          set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+          set(CMAKE_CUDA_ARCHITECTURES "60;61;70;75;80;86;89;90-real;90-virtual" CACHE STRING "" FORCE)
+          file(GLOB CU_SRCS "${DSI_SRC}/cuda/*.cu")
+          list(SORT CU_SRCS)
+          add_library(dsi_cuda STATIC ${CU_SRCS})
+          set_property(TARGET dsi_cuda PROPERTY CUDA_RUNTIME_LIBRARY Static)
+          target_compile_definitions(dsi_cuda PRIVATE TIPL_USE_CUDA QT6_PATCH)
+          target_include_directories(dsi_cuda PRIVATE "${DSI_SRC}" "${DSI_SRC}/libs" "${DSI_SRC}/TIPL")
+          target_compile_options(dsi_cuda PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda> $<$<COMPILE_LANGUAGE:CUDA>:-allow-unsupported-compiler>)
+          EOF
+            cmake -GNinja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_C_COMPILER="$CUDA_HOST_CC" \
+              -DCMAKE_CXX_COMPILER="$CUDA_HOST_CXX" \
+              -DCMAKE_CUDA_HOST_COMPILER="$CUDA_HOST_CXX" \
+              -DCUDAToolkit_ROOT="/usr/local/cuda-12.6" \
+              -DDSI_SRC="$PWD/src" \
+              -S cuda-sub -B build-cuda
+            cmake --build build-cuda --parallel
+            ls -lh build-cuda/libdsi_cuda.a
+            CUDA_ARGS=(-DENABLE_CUDA=ON -DPREBUILT_CUDA_LIB="$PWD/build-cuda/libdsi_cuda.a" -DCUDAToolkit_ROOT="/usr/local/cuda-12.6")
           fi
 
           cmake -GNinja \
