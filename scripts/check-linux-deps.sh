@@ -7,7 +7,7 @@ if [ "$#" -lt 1 ]; then
 fi
 
 BIN="$1"
-MAX_GLIBC="${2:-2.17}"
+MAX_GLIBC="${2:-2.28}"
 
 if [ ! -f "$BIN" ]; then
   echo "ERROR: Binary not found: $BIN" >&2

@@ -47,10 +47,10 @@ jobs:
             ext: maci64
     steps:
       - name: Checkout builder scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Checkout ANTs
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ANTsX/ANTs
           ref: ${{ needs.resolve-ref.outputs.commit_sha }}
@@ -105,7 +105,7 @@ jobs:
           fi
 
       - name: Upload macOS (${{ matrix.arch }}) binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ants-macos-${{ matrix.arch }}
           path: dist/*
@@ -113,68 +113,73 @@ jobs:
   build-linux:
     needs: resolve-ref
     runs-on: ubuntu-latest
-    container:
-      image: quay.io/pypa/manylinux_2_28_x86_64
     outputs:
-      version: ${{ steps.smoke.outputs.version }}
+      version: ${{ steps.build.outputs.version }}
     steps:
       - name: Checkout builder scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Checkout ANTs
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ANTsX/ANTs
           ref: ${{ needs.resolve-ref.outputs.commit_sha }}
           fetch-depth: 0
           path: src
 
-      - name: Build ANTs (Linux x86_64)
+      - name: Build and verify ANTs (Linux x86_64 in manylinux_2_28)
+        id: build
         run: |
           set -euo pipefail
           mkdir -p dist
 
-          if command -v ninja >/dev/null 2>&1; then
-            GEN=(-G Ninja)
-          else
-            GEN=(-G "Unix Makefiles")
-          fi
+          docker run --rm \
+            -v "$PWD:/work" \
+            -w /work \
+            -e ANTS_BINARIES \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            quay.io/pypa/manylinux_2_28_x86_64 \
+            bash -euo pipefail -c '
+              git config --global --add safe.directory /work/src
 
-          cmake "${GEN[@]}" -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX="$PWD/release" \
-            -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++" \
-            -DBUILD_SHARED_LIBS=OFF \
-            -DBUILD_TESTING=OFF \
-            -DRUN_LONG_TESTS=OFF \
-            -DRUN_SHORT_TESTS=OFF \
-            -DUSE_VTK=OFF \
-            -DANTS_USE_QT=OFF \
-            -DBUILD_ALL_ANTS_APPS=OFF \
-            -B build src
-          cmake --build build --parallel
-          cmake --install build/ANTS-build
+              if command -v ninja >/dev/null 2>&1; then
+                GEN=(-G Ninja)
+              else
+                GEN=(-G "Unix Makefiles")
+              fi
 
-          for bin in $ANTS_BINARIES; do
-            src_bin="release/bin/${bin}"
-            if [ ! -f "$src_bin" ]; then
-              echo "ERROR: Expected binary not found: $src_bin" >&2
-              exit 1
-            fi
-            strip -sx "$src_bin"
-            cp "$src_bin" "dist/${bin}.glnxa64"
-          done
+              cmake "${GEN[@]}" -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_INSTALL_PREFIX=/work/release \
+                -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++" \
+                -DBUILD_SHARED_LIBS=OFF \
+                -DBUILD_TESTING=OFF \
+                -DRUN_LONG_TESTS=OFF \
+                -DRUN_SHORT_TESTS=OFF \
+                -DUSE_VTK=OFF \
+                -DANTS_USE_QT=OFF \
+                -DBUILD_ALL_ANTS_APPS=OFF \
+                -B /work/build /work/src
+              cmake --build /work/build --parallel
+              cmake --install /work/build/ANTS-build
 
-      - name: Verify static dependencies and smoke test
-        id: smoke
-        run: |
-          set -euo pipefail
-          for bin in $ANTS_BINARIES; do
-            bash scripts/check-linux-deps.sh "dist/${bin}.glnxa64" 2.28
-          done
+              for bin in $ANTS_BINARIES; do
+                src_bin="/work/release/bin/${bin}"
+                if [ ! -f "$src_bin" ]; then
+                  echo "ERROR: Expected binary not found: $src_bin" >&2
+                  exit 1
+                fi
+                strip -sx "$src_bin"
+                cp "$src_bin" "/work/dist/${bin}.glnxa64"
+                bash /work/scripts/check-linux-deps.sh "/work/dist/${bin}.glnxa64" 2.28
+              done
 
-          VER_OUT="$(./dist/antsRegistration.glnxa64 --version 2>&1)"
-          echo "$VER_OUT"
-          VERSION="$(echo "$VER_OUT" | sed -n 's/^ANTs Version: *//p' | head -n 1 | cut -d- -f1 || true)"
+              /work/dist/antsRegistration.glnxa64 --version | tee /work/dist/.version.txt
+              chown -R "${HOST_UID}:${HOST_GID}" /work/dist /work/build /work/release
+            '
+
+          VERSION="$(sed -n 's/^ANTs Version: *//p' dist/.version.txt | head -n 1 | cut -d- -f1 || true)"
+          rm -f dist/.version.txt
           if [ -z "$VERSION" ]; then
             VERSION="${{ needs.resolve-ref.outputs.short_sha }}"
           elif [[ "$VERSION" != v* ]]; then
@@ -183,7 +188,7 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Upload Linux binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ants-linux
           path: dist/*
@@ -193,7 +198,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout builder scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Checkout ANTs to short path
         shell: pwsh
@@ -203,15 +208,15 @@ jobs:
           git clone https://github.com/ANTsX/ANTs.git C:\a\s
           git -C C:\a\s checkout ${{ needs.resolve-ref.outputs.commit_sha }}
 
-      - name: Setup MSVC x64
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - name: Build ANTs (Windows x86_64)
+      - name: Build and verify ANTs (Windows x86_64)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vsPath\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vsPath -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+
           New-Item -ItemType Directory -Force -Path dist | Out-Null
 
           cmake -GNinja -DCMAKE_BUILD_TYPE=Release `
@@ -242,20 +247,15 @@ jobs:
               exit 1
             }
             Copy-Item $srcBin "dist/${bin}.exe"
+            & pwsh -File scripts/check-windows-deps.ps1 -Binary "dist/${bin}.exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
-      - name: Verify static CRT and smoke test
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          foreach ($bin in $env:ANTS_BINARIES.Split(" ")) {
-            pwsh -File scripts/check-windows-deps.ps1 -Binary "dist/${bin}.exe"
-          }
           & .\dist\antsRegistration.exe --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Windows binaries
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ants-windows
           path: dist/*
@@ -265,10 +265,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download all binaries
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: ants-*
           path: pack
