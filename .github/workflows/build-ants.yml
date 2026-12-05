@@ -113,8 +113,10 @@ jobs:
   build-linux:
     needs: resolve-ref
     runs-on: ubuntu-latest
+    container:
+      image: quay.io/pypa/manylinux_2_28_x86_64
     outputs:
-      version: ${{ steps.build.outputs.version }}
+      version: ${{ steps.smoke.outputs.version }}
     steps:
       - name: Checkout builder scripts
         uses: actions/checkout@v7
@@ -127,59 +129,52 @@ jobs:
           fetch-depth: 0
           path: src
 
-      - name: Build and verify ANTs (Linux x86_64 in manylinux_2_28)
-        id: build
+      - name: Build ANTs (Linux x86_64)
         run: |
           set -euo pipefail
           mkdir -p dist
 
-          docker run --rm \
-            -v "$PWD:/work" \
-            -w /work \
-            -e ANTS_BINARIES \
-            -e HOST_UID="$(id -u)" \
-            -e HOST_GID="$(id -g)" \
-            quay.io/pypa/manylinux_2_28_x86_64 \
-            bash -euo pipefail -c '
-              git config --global --add safe.directory /work/src
+          if command -v ninja >/dev/null 2>&1; then
+            GEN=(-G Ninja)
+          else
+            GEN=(-G "Unix Makefiles")
+          fi
 
-              if command -v ninja >/dev/null 2>&1; then
-                GEN=(-G Ninja)
-              else
-                GEN=(-G "Unix Makefiles")
-              fi
+          cmake "${GEN[@]}" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/release" \
+            -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_TESTING=OFF \
+            -DRUN_LONG_TESTS=OFF \
+            -DRUN_SHORT_TESTS=OFF \
+            -DUSE_VTK=OFF \
+            -DANTS_USE_QT=OFF \
+            -DBUILD_ALL_ANTS_APPS=OFF \
+            -B build src
+          cmake --build build --parallel
+          cmake --install build/ANTS-build
 
-              cmake "${GEN[@]}" -DCMAKE_BUILD_TYPE=Release \
-                -DCMAKE_INSTALL_PREFIX=/work/release \
-                -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++" \
-                -DBUILD_SHARED_LIBS=OFF \
-                -DBUILD_TESTING=OFF \
-                -DRUN_LONG_TESTS=OFF \
-                -DRUN_SHORT_TESTS=OFF \
-                -DUSE_VTK=OFF \
-                -DANTS_USE_QT=OFF \
-                -DBUILD_ALL_ANTS_APPS=OFF \
-                -B /work/build /work/src
-              cmake --build /work/build --parallel
-              cmake --install /work/build/ANTS-build
+          for bin in $ANTS_BINARIES; do
+            src_bin="release/bin/${bin}"
+            if [ ! -f "$src_bin" ]; then
+              echo "ERROR: Expected binary not found: $src_bin" >&2
+              exit 1
+            fi
+            strip -sx "$src_bin"
+            cp "$src_bin" "dist/${bin}.glnxa64"
+          done
 
-              for bin in $ANTS_BINARIES; do
-                src_bin="/work/release/bin/${bin}"
-                if [ ! -f "$src_bin" ]; then
-                  echo "ERROR: Expected binary not found: $src_bin" >&2
-                  exit 1
-                fi
-                strip -sx "$src_bin"
-                cp "$src_bin" "/work/dist/${bin}.glnxa64"
-                bash /work/scripts/check-linux-deps.sh "/work/dist/${bin}.glnxa64" 2.28
-              done
+      - name: Verify static dependencies and smoke test
+        id: smoke
+        run: |
+          set -euo pipefail
+          for bin in $ANTS_BINARIES; do
+            bash scripts/check-linux-deps.sh "dist/${bin}.glnxa64" 2.28
+          done
 
-              /work/dist/antsRegistration.glnxa64 --version | tee /work/dist/.version.txt
-              chown -R "${HOST_UID}:${HOST_GID}" /work/dist /work/build /work/release
-            '
-
-          VERSION="$(sed -n 's/^ANTs Version: *//p' dist/.version.txt | head -n 1 | cut -d- -f1 || true)"
-          rm -f dist/.version.txt
+          VER_OUT="$(./dist/antsRegistration.glnxa64 --version 2>&1)"
+          echo "$VER_OUT"
+          VERSION="$(echo "$VER_OUT" | sed -n 's/^ANTs Version: *//p' | head -n 1 | cut -d- -f1 || true)"
           if [ -z "$VERSION" ]; then
             VERSION="${{ needs.resolve-ref.outputs.short_sha }}"
           elif [[ "$VERSION" != v* ]]; then
