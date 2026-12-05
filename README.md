@@ -8,8 +8,8 @@ All workflows are triggered manually via `workflow_dispatch` and update a rollin
 
 | Tool | Workflow | Default Upstream Ref | Release Tag | Asset |
 | :--- | :--- | :--- | :--- | :--- |
-| `dcm2niix` | `.github/workflows/build-dcm2niix.yml` | `rordenlab/dcm2niix@development` | `dcm2niix` | `dcm2niix.zip` |
-| `ANTs` | `.github/workflows/build-ants.yml` | `ANTsX/ANTs@main` | `ANTs` | `ANTs.zip` |
+| `dcm2niix` | [build-dcm2niix.yml](https://github.com/ningfei/leaddbs-ext-builder/actions/workflows/build-dcm2niix.yml) | [rordenlab/dcm2niix@development](https://github.com/rordenlab/dcm2niix/tree/development) | [dcm2niix](https://github.com/ningfei/leaddbs-ext-builder/releases/tag/dcm2niix) | [dcm2niix.zip](https://github.com/ningfei/leaddbs-ext-builder/releases/download/dcm2niix/dcm2niix.zip) |
+| `ANTs` | [build-ants.yml](https://github.com/ningfei/leaddbs-ext-builder/actions/workflows/build-ants.yml) | [ANTsX/ANTs@main](https://github.com/ANTsX/ANTs/tree/main) | [ANTs](https://github.com/ningfei/leaddbs-ext-builder/releases/tag/ANTs) | [ANTs.zip](https://github.com/ningfei/leaddbs-ext-builder/releases/download/ANTs/ANTs.zip) |
 
 ## Sync to Lead-DBS
 
