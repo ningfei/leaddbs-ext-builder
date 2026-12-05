@@ -11,7 +11,11 @@ if(APPLE)
     )
 elseif(UNIX)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-init-list-lifetime>)
-    add_link_options(-static-libgcc -static-libstdc++)
+    add_link_options(
+        $<$<LINK_LANGUAGE:CXX>:-static-libgcc>
+        $<$<LINK_LANGUAGE:CXX>:-static-libstdc++>
+        $<$<LINK_LANGUAGE:CXX>:-Wl,--as-needed>
+    )
 elseif(MSVC)
     add_compile_options(
         $<$<COMPILE_LANGUAGE:CXX>:/wd4244>
@@ -124,7 +128,11 @@ add_executable(dsi_studio
     ${DSI_STUDIO_RESOURCES}
 )
 
-set_target_properties(dsi_studio PROPERTIES CXX_STANDARD 17 CXX_EXTENSIONS NONE)
+set_target_properties(dsi_studio PROPERTIES
+    CXX_STANDARD 17
+    CXX_EXTENSIONS NONE
+    LINKER_LANGUAGE CXX
+)
 
 target_compile_definitions(dsi_studio PUBLIC QT6_PATCH TIPL_USE_QT)
 target_compile_definitions(dsi_studio PRIVATE

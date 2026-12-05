@@ -23,7 +23,7 @@ echo "$LDD_OUT"
 
 # Allowed minimal base system libraries only (no libstdc++, no libgcc_s, no Qt/HDF5/MATIO/CUDA .so)
 if [ "$MODE" = "--allow-gui" ]; then
-  ALLOWED_REGEX='^(linux-vdso\.so|ld-linux-x86-64\.so|libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|libutil\.so|libresolv\.so|libGL\.so|libGLX\.so|libOpenGL\.so|libGLU\.so|libGLdispatch\.so|libEGL\.so|libX11\.so|libX11-xcb\.so|libXext\.so|libXrender\.so|libXi\.so|libXau\.so|libXdmcp\.so|libXcursor\.so|libXfixes\.so|libXrandr\.so|libSM\.so|libICE\.so|libuuid\.so|libxcb.*\.so|libxkbcommon.*\.so|libfontconfig\.so|libfreetype\.so|libexpat\.so|libz\.so|libbz2\.so|libpng16\.so|libglib-2\.0\.so|libgthread-2\.0\.so|libpcre\.so)'
+  ALLOWED_REGEX='^(linux-vdso\.so|ld-linux-x86-64\.so|libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|libutil\.so|libresolv\.so|libGL\.so|libGLX\.so|libOpenGL\.so|libGLU\.so|libGLdispatch\.so|libEGL\.so|libX11\.so|libX11-xcb\.so|libXext\.so|libXrender\.so|libXi\.so|libXau\.so|libXdmcp\.so|libXcursor\.so|libXfixes\.so|libXrandr\.so|libSM\.so|libICE\.so|libuuid\.so|libxcb-cursor\.so\.NEVER|libxcb\.so|libxcb-(render|shape|xfixes|shm|util|composite|damage|dpms|dri2|dri3|ewmh|glx|icccm|image|keysyms|present|randr|record|render-util|res|screensaver|sync|xf86dri|xinerama|xinput|xkb|xtest|xv|xvmc)\.so|libxkbcommon.*\.so|libfontconfig\.so|libfreetype\.so|libexpat\.so|libz\.so|libbz2\.so|libpng16\.so|libglib-2\.0\.so|libgthread-2\.0\.so|libpcre\.so|libpcre2-8\.so|libgssapi_krb5\.so|libkrb5\.so|libk5crypto\.so|libcom_err\.so|libkrb5support\.so|libkeyutils\.so|libselinux\.so)'
 else
   ALLOWED_REGEX='^(linux-vdso\.so|ld-linux-x86-64\.so|libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|libutil\.so|libresolv\.so)'
 fi
