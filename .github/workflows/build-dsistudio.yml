@@ -254,7 +254,13 @@ jobs:
           if [ "$ENABLE_CUDA" = "true" ]; then
             export PATH="/usr/local/cuda-12.6/bin:$PATH"
             nvcc --version
-            CUDA_HOST_CXX="$(ls -1 /opt/rh/gcc-toolset-13/root/usr/bin/g++ /opt/rh/gcc-toolset-12/root/usr/bin/g++ 2>/dev/null | head -n 1)"
+            if [ -x /opt/rh/gcc-toolset-13/root/usr/bin/g++ ]; then
+              CUDA_HOST_CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
+            elif [ -x /opt/rh/gcc-toolset-12/root/usr/bin/g++ ]; then
+              CUDA_HOST_CXX="/opt/rh/gcc-toolset-12/root/usr/bin/g++"
+            else
+              CUDA_HOST_CXX="$(command -v g++)"
+            fi
             CUDA_ARGS=(-DENABLE_CUDA=ON -DCUDAToolkit_ROOT="/usr/local/cuda-12.6" -DCMAKE_CUDA_HOST_COMPILER="$CUDA_HOST_CXX" -DCMAKE_CUDA_FLAGS="-allow-unsupported-compiler")
           fi
 

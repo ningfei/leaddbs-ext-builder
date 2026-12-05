@@ -229,7 +229,13 @@ jobs:
           if [ "$ENABLE_CUDA" = "true" ]; then
             export PATH="/usr/local/cuda-12.6/bin:$PATH"
             nvcc --version
-            CUDA_HOST_CXX="$(ls -1 /opt/rh/gcc-toolset-13/root/usr/bin/g++ /opt/rh/gcc-toolset-12/root/usr/bin/g++ 2>/dev/null | head -n 1)"
+            if [ -x /opt/rh/gcc-toolset-13/root/usr/bin/g++ ]; then
+              CUDA_HOST_CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
+            elif [ -x /opt/rh/gcc-toolset-12/root/usr/bin/g++ ]; then
+              CUDA_HOST_CXX="/opt/rh/gcc-toolset-12/root/usr/bin/g++"
+            else
+              CUDA_HOST_CXX="$(command -v g++)"
+            fi
             cmake -GNinja \
               -DCMAKE_BUILD_TYPE=Release \
               -DCUDA_ARCH=all \
@@ -352,24 +358,42 @@ jobs:
 
           if ($env:ENABLE_CUDA -eq "true") {
             $cudaRoot = "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6"
-            $env:PATH = "$cudaRoot\bin;$env:PATH"
-            & nvcc --version
+            & "$cudaRoot\bin\nvcc.exe" --version
 
-            cmake -GNinja `
-              -DCMAKE_BUILD_TYPE=Release `
-              -DCMAKE_C_COMPILER=cl `
-              -DCMAKE_CXX_COMPILER=cl `
-              -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
-              -DCUDA_ARCH=all `
-              -DCUDAToolkit_ROOT="$cudaRoot" `
-              "-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" `
-              -DBLAS_LIBRARIES="$DEPS/lib/openblas.lib" `
-              -DTIPL_DIR="$PWD/src/fsl/include/TIPL" `
-              -DZLIB_INCLUDE_DIR="$DEPS/include" `
-              -DZLIB_LIBRARY="$DEPS/lib/zlib.lib" `
-              -S src/eddy -B build_eddy_cuda
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            cmake --build build_eddy_cuda --config Release --parallel
+            $vs17 = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -latest -property installationPath
+            if ($vs17 -and (Test-Path "$vs17\Common7\Tools\VsDevCmd.bat")) {
+              Write-Host "Using preinstalled VS 2022 for CUDA: $vs17"
+              $vsCudaCmd = "`"$vs17\Common7\Tools\VsDevCmd.bat`" -arch=x64 -host_arch=x64"
+            } else {
+              Write-Host "Installing CUDA-compatible MSVC 14.39 toolset into $vsPath..."
+              $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
+              $p = Start-Process -FilePath $installer -ArgumentList "modify --installPath `"$vsPath`" --add Microsoft.VisualStudio.Component.VC.14.39.17.9.x86.x64 --quiet --norestart --nocache" -Wait -PassThru
+              if ($p.ExitCode -ne 0) { throw "vs_installer failed with code $($p.ExitCode)" }
+              $vsCudaCmd = "`"$vsPath\Common7\Tools\VsDevCmd.bat`" -arch=x64 -host_arch=x64 -vcvars_ver=14.39"
+            }
+
+            $tiplDir = "$PWD/src/fsl/include/TIPL" -replace '\\', '/'
+            $batLines = @(
+              '@echo off',
+              'set "INCLUDE="',
+              'set "LIB="',
+              'set "LIBPATH="',
+              'set "VSCMD_VER="',
+              'set "VSINSTALLDIR="',
+              'set "VCINSTALLDIR="',
+              'set "VCToolsInstallDir="',
+              'set "VCToolsVersion="',
+              "call $vsCudaCmd",
+              'if errorlevel 1 exit /b 1',
+              'set "PATH=C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.6\bin;%PATH%"',
+              'where cl',
+              "cmake -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCUDA_ARCH=all `"-DCUDAToolkit_ROOT=$cudaRoot`" `"-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`" `"-DBLAS_LIBRARIES=$DEPS/lib/openblas.lib`" `"-DTIPL_DIR=$tiplDir`" `"-DZLIB_INCLUDE_DIR=$DEPS/include`" `"-DZLIB_LIBRARY=$DEPS/lib/zlib.lib`" -S src/eddy -B build_eddy_cuda",
+              'if errorlevel 1 exit /b 1',
+              'cmake --build build_eddy_cuda --config Release --parallel',
+              'if errorlevel 1 exit /b 1'
+            )
+            [IO.File]::WriteAllText("$env:RUNNER_TEMP\build_eddy_cuda.bat", ($batLines -join "`r`n"))
+            & cmd.exe /c "$env:RUNNER_TEMP\build_eddy_cuda.bat"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
             Copy-Item "build_eddy_cuda/eddy.exe" "dist/eddy_cuda.exe" -Force
