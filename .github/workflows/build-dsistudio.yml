@@ -215,7 +215,7 @@ jobs:
         run: |
           set -euo pipefail
           yum install -y \
-            python3 ninja-build zstd curl tar binutils file yum-utils \
+            python3 unzip zstd curl tar binutils file yum-utils \
             mesa-libGL-devel mesa-libGLU-devel mesa-libEGL-devel \
             libX11-devel libXext-devel libXrender-devel libXi-devel \
             libXcursor-devel libXfixes-devel libXrandr-devel libSM-devel libICE-devel \
@@ -223,6 +223,8 @@ jobs:
             libxcb-devel xcb-util-devel xcb-util-image-devel \
             xcb-util-keysyms-devel xcb-util-renderutil-devel xcb-util-wm-devel \
             fontconfig-devel freetype-devel
+          curl -fsSL --retry 5 "https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip" -o /tmp/ninja.zip
+          unzip -q -o /tmp/ninja.zip -d /usr/local/bin && chmod 755 /usr/local/bin/ninja && rm -f /tmp/ninja.zip
 
           if [ "$ENABLE_CUDA" = "true" ]; then
             yum-config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/cuda-rhel8.repo

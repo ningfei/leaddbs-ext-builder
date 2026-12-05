@@ -176,7 +176,9 @@ jobs:
           ENABLE_CUDA: ${{ inputs.enable_cuda }}
         run: |
           set -euo pipefail
-          yum install -y ninja-build zstd bzip2 curl tar binutils file yum-utils
+          yum install -y unzip zstd bzip2 curl tar binutils file yum-utils
+          curl -fsSL --retry 5 "https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip" -o /tmp/ninja.zip
+          unzip -q -o /tmp/ninja.zip -d /usr/local/bin && chmod 755 /usr/local/bin/ninja && rm -f /tmp/ninja.zip
 
           if [ "$ENABLE_CUDA" = "true" ]; then
             yum-config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/cuda-rhel8.repo

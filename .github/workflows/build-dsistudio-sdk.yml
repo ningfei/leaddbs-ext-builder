@@ -249,7 +249,7 @@ jobs:
         run: |
           set -euo pipefail
           yum install -y \
-            perl python3 make pkgconfig ninja-build zstd xz bzip2 curl tar \
+            perl python3 make pkgconfig unzip zstd xz bzip2 curl tar \
             mesa-libGL-devel mesa-libGLU-devel mesa-libEGL-devel \
             libX11-devel libXext-devel libXrender-devel libXi-devel \
             libXcursor-devel libXfixes-devel libXrandr-devel libSM-devel libICE-devel \
@@ -257,6 +257,9 @@ jobs:
             libxcb-devel xcb-util-devel xcb-util-image-devel \
             xcb-util-keysyms-devel xcb-util-renderutil-devel xcb-util-wm-devel \
             fontconfig-devel freetype-devel openssl-devel
+          curl -fsSL --retry 5 "https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip" -o /tmp/ninja.zip
+          unzip -q -o /tmp/ninja.zip -d /usr/local/bin && chmod 755 /usr/local/bin/ninja && rm -f /tmp/ninja.zip
+          /usr/local/bin/ninja --version
 
       - name: Build zlib, libaec (szip), HDF5, MATIO, and OpenBLAS (Linux x64)
         run: |
