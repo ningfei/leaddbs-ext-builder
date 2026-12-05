@@ -247,7 +247,7 @@ jobs:
         run: |
           set -euo pipefail
           yum install -y \
-            perl python3 ninja-build zstd xz bzip2 curl tar \
+            perl python3 make pkgconfig ninja-build zstd xz bzip2 curl tar \
             mesa-libGL-devel mesa-libGLU-devel mesa-libEGL-devel \
             libX11-devel libXext-devel libXrender-devel libXi-devel \
             libXcursor-devel libXfixes-devel libXrandr-devel libSM-devel libICE-devel \
@@ -364,6 +364,16 @@ jobs:
             -S "OpenBLAS-${OPENBLAS_VER}" -B build-openblas
           cmake --build build-openblas --parallel
           cmake --install build-openblas
+
+          echo "=== 6/6 Building static xcb-util-cursor 0.1.5 (avoids runtime libxcb-cursor0 dep) ==="
+          curl -fsSL --retry 5 "https://xcb.freedesktop.org/dist/xcb-util-cursor-0.1.5.tar.xz" -o xcb-util-cursor.tar.xz
+          tar xJf xcb-util-cursor.tar.xz
+          cd xcb-util-cursor-0.1.5
+          ./configure --prefix="$DEPS" --libdir="$DEPS/lib" --enable-static --disable-shared --with-pic
+          make -j"$(nproc)"
+          make install
+          rm -f "$DEPS/lib/libxcb-cursor.la"
+          cd "$WORK"
           ls -lh "$DEPS/lib"
 
       - name: Build Qt ${QT_VER} Static (qtbase, qtsvg, qtimageformats, patched qtcharts)
@@ -409,6 +419,7 @@ jobs:
           PY
 
           echo "=== Building qtbase ==="
+          export PKG_CONFIG_PATH="$DEPS/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
           mkdir build-qtbase && cd build-qtbase
           "../qtbase-everywhere-src-${QT_VER}/configure" \
             -prefix "$QT_PREFIX" \
@@ -419,6 +430,7 @@ jobs:
             -qt-pcre -qt-harfbuzz -qt-libpng -qt-libjpeg \
             -fontconfig -system-freetype -xcb -opengl desktop -openssl-runtime \
             -- \
+            -DCMAKE_PREFIX_PATH="$DEPS" \
             -DZLIB_USE_STATIC_LIBS=ON \
             -DZLIB_INCLUDE_DIR="$DEPS/include" \
             -DZLIB_LIBRARY="$DEPS/lib/libz.a"
