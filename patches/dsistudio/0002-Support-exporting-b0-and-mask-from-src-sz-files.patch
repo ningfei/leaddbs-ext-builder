@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ningfei Li <ningfei.li@gmail.com>
+Date: Sat, 5 Dec 2026 23:05:55 +0800
+Subject: [PATCH 2/4] Support exporting b0 and mask from src/sz files
+
+
+diff --git a/cmd/exp.cpp b/cmd/exp.cpp
+index c6983c951fe95622837796d689b4d4790d893445..349559cee16bea8c743da684d70e5d252caece5c 100644
+--- a/cmd/exp.cpp
++++ b/cmd/exp.cpp
+@@ -50,5 +50,37 @@ int exp(tipl::program_option<tipl::out>& po)
+         return 0;
+     }
+ 
++    if(tipl::ends_with(file_name,{".src.gz",".sz"}))
++    {
++        std::shared_ptr<src_data> src(new src_data);
++        if(!src->load_from_file(file_name.c_str()))
++            return tipl::error() << "Failed to open src file!",1;
++
++        for(const auto& cmd : tipl::split(po.get("export"),','))
++        {
++            if(cmd == "b0")
++            {
++                std::string output_name = file_name;
++                if(tipl::ends_with(output_name,".src.gz"))
++                    output_name.replace(output_name.size()-7,7,".b0.nii.gz");
++                else if(tipl::ends_with(output_name,".sz"))
++                    output_name.replace(output_name.size()-3,3,".b0.nii.gz");
++                if(!src->save_b0_to_nii(output_name.c_str()))
++                    return tipl::error() << "Failed to export b0!",1;
++            }
++            if(cmd == "mask")
++            {
++                std::string output_name = file_name;
++                if(tipl::ends_with(output_name,".src.gz"))
++                    output_name.replace(output_name.size()-7,7,".mask.nii.gz");
++                else if(tipl::ends_with(output_name,".sz"))
++                    output_name.replace(output_name.size()-3,3,".mask.nii.gz");
++                if(!src->save_mask_nii(output_name.c_str()))
++                    return tipl::error() << "Failed to export mask!",1;
++            }
++        }
++        return 0;
++    }
++
+     return tipl::error() << "unsupported file format",1;
+ }

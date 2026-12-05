@@ -1,0 +1,456 @@
+name: Build TinyFSL
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Upstream frankyeh/TinyFSL branch, tag, or commit"
+        required: false
+        default: "main"
+        type: string
+      tipl_ref:
+        description: "Upstream frankyeh/TIPL branch, tag, or commit"
+        required: false
+        default: "master"
+        type: string
+      enable_cuda:
+        description: "Also build eddy_cuda (CUDA 12.6) on Linux x64 and Windows x64"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  BOOST_VER: "1.77.0"
+  BOOST_TAG: "1_77_0"
+  TINYFSL_APPS: "topup applytopup bet2 eddy"
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    outputs:
+      tinyfsl_sha: ${{ steps.resolve.outputs.tinyfsl_sha }}
+      tinyfsl_short: ${{ steps.resolve.outputs.tinyfsl_short }}
+      tipl_sha: ${{ steps.resolve.outputs.tipl_sha }}
+      tipl_short: ${{ steps.resolve.outputs.tipl_short }}
+    steps:
+      - name: Checkout builder scripts & patches
+        uses: actions/checkout@v7
+
+      - name: Resolve upstream commits & verify TIPL 3-way patch
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TINYFSL_REF: ${{ inputs.ref || 'main' }}
+          TIPL_REF: ${{ inputs.tipl_ref || 'master' }}
+        run: |
+          set -euo pipefail
+          gh release view dsistudio-sdk >/dev/null 2>&1 || {
+            echo "ERROR: Release 'dsistudio-sdk' not found! Please run 'Build DSI-Studio Static SDK' first." >&2
+            exit 1
+          }
+          TSHA="$(gh api "repos/frankyeh/TinyFSL/commits/${TINYFSL_REF}" --jq '.sha')"
+          PSHA="$(gh api "repos/frankyeh/TIPL/commits/${TIPL_REF}" --jq '.sha')"
+          echo "tinyfsl_sha=${TSHA}" >> "$GITHUB_OUTPUT"
+          echo "tinyfsl_short=${TSHA:0:7}" >> "$GITHUB_OUTPUT"
+          echo "tipl_sha=${PSHA}" >> "$GITHUB_OUTPUT"
+          echo "tipl_short=${PSHA:0:7}" >> "$GITHUB_OUTPUT"
+
+          git clone --filter=blob:none --no-checkout https://github.com/frankyeh/TIPL.git "$RUNNER_TEMP/tipl-check"
+          git -C "$RUNNER_TEMP/tipl-check" checkout -q "$PSHA"
+          bash scripts/apply-patches.sh --target tipl --dir "$RUNNER_TEMP/tipl-check"
+
+  build-macos:
+    needs: preflight
+    runs-on: macos-15
+    steps:
+      - name: Checkout builder scripts & patches
+        uses: actions/checkout@v7
+
+      - name: Checkout frankyeh/TinyFSL
+        uses: actions/checkout@v7
+        with:
+          repository: frankyeh/TinyFSL
+          ref: ${{ needs.preflight.outputs.tinyfsl_sha }}
+          path: src
+
+      - name: Checkout frankyeh/TIPL
+        uses: actions/checkout@v7
+        with:
+          repository: frankyeh/TIPL
+          ref: ${{ needs.preflight.outputs.tipl_sha }}
+          fetch-depth: 0
+          filter: blob:none
+          path: src/fsl/include/TIPL
+
+      - name: Apply TIPL patches
+        run: bash scripts/apply-patches.sh --target tipl --dir src/fsl/include/TIPL
+
+      - name: Prepare SDK, Boost headers, and Ninja
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for pkg in ninja zstd; do
+            command -v "$pkg" >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install "$pkg"
+          done
+          gh release download dsistudio-sdk -p sdk-macos-universal.tar.zst -D "$RUNNER_TEMP" --clobber
+          rm -rf /tmp/dsistudio-sdk
+          zstd -dc "$RUNNER_TEMP/sdk-macos-universal.tar.zst" | tar -C /tmp -xf -
+
+          curl -fsSL --retry 5 "https://archives.boost.io/release/${BOOST_VER}/source/boost_${BOOST_TAG}.tar.bz2" -o "$RUNNER_TEMP/boost.tar.bz2"
+          tar -xjf "$RUNNER_TEMP/boost.tar.bz2" -C "$RUNNER_TEMP"
+          rm -rf src/fsl/include/boost
+          mv "$RUNNER_TEMP/boost_${BOOST_TAG}/boost" src/fsl/include/boost
+          rm -rf "$RUNNER_TEMP/boost"*
+
+      - name: Build Universal2 TinyFSL binaries and verify static deps
+        run: |
+          set -euo pipefail
+          DEPS="/tmp/dsistudio-sdk/deps"
+          mkdir -p dist
+
+          for app in $TINYFSL_APPS; do
+            cmake -GNinja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+              -DBLAS_LIBRARIES="-framework Accelerate" \
+              -DTIPL_DIR="$PWD/src/fsl/include/TIPL" \
+              -DZLIB_INCLUDE_DIR="$DEPS/include" \
+              -DZLIB_LIBRARY="$DEPS/lib/libz.a" \
+              -S "src/$app" -B "build_$app"
+            cmake --build "build_$app" --parallel
+
+            cp "build_$app/$app" "dist/$app"
+            strip -Sx "dist/$app"
+            lipo "dist/$app" -extract x86_64 -output "dist/${app}.maci64"
+            lipo "dist/$app" -extract arm64  -output "dist/${app}.maca64"
+            rm "dist/$app"
+
+            bash scripts/check-macos-deps.sh "dist/${app}.maca64" arm64 11.0
+            bash scripts/check-macos-deps.sh "dist/${app}.maci64" x86_64 11.0
+            "./dist/${app}.maca64" --help >/dev/null 2>&1 || true
+          done
+          cp src/FSL_LICENSE dist/FSL_LICENSE
+
+      - name: Upload macOS binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: tinyfsl-macos
+          path: dist/
+
+  build-linux:
+    needs: preflight
+    runs-on: ubuntu-latest
+    container:
+      image: quay.io/pypa/manylinux_2_28_x86_64
+    steps:
+      - name: Checkout builder scripts & patches
+        uses: actions/checkout@v7
+
+      - name: Checkout frankyeh/TinyFSL
+        uses: actions/checkout@v7
+        with:
+          repository: frankyeh/TinyFSL
+          ref: ${{ needs.preflight.outputs.tinyfsl_sha }}
+          path: src
+
+      - name: Checkout frankyeh/TIPL
+        uses: actions/checkout@v7
+        with:
+          repository: frankyeh/TIPL
+          ref: ${{ needs.preflight.outputs.tipl_sha }}
+          fetch-depth: 0
+          filter: blob:none
+          path: src/fsl/include/TIPL
+
+      - name: Apply TIPL patches
+        run: bash scripts/apply-patches.sh --target tipl --dir src/fsl/include/TIPL
+
+      - name: Install tools, SDK, Boost, and optional CUDA 12.6
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENABLE_CUDA: ${{ inputs.enable_cuda }}
+        run: |
+          set -euo pipefail
+          yum install -y ninja-build zstd bzip2 curl tar binutils file yum-utils
+
+          if [ "$ENABLE_CUDA" = "true" ]; then
+            yum-config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/cuda-rhel8.repo
+            yum install -y cuda-nvcc-12-6 cuda-cudart-devel-12-6 cuda-cccl-12-6 libcublas-devel-12-6
+          fi
+
+          CURL_URL="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/dsistudio-sdk" \
+            | python3 -c "import sys,json; d=json.load(sys.stdin); print(next(a['url'] for a in d['assets'] if a['name']=='sdk-linux-x64.tar.zst'))")"
+          curl -fsSL --retry 5 -L -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+            "$CURL_URL" -o /tmp/sdk-linux-x64.tar.zst
+          rm -rf /tmp/dsistudio-sdk
+          zstd -dc /tmp/sdk-linux-x64.tar.zst | tar -C /tmp -xf -
+          rm -f /tmp/sdk-linux-x64.tar.zst
+
+          curl -fsSL --retry 5 "https://archives.boost.io/release/${BOOST_VER}/source/boost_${BOOST_TAG}.tar.bz2" -o /tmp/boost.tar.bz2
+          tar -xjf /tmp/boost.tar.bz2 -C /tmp
+          rm -rf src/fsl/include/boost
+          mv "/tmp/boost_${BOOST_TAG}/boost" src/fsl/include/boost
+          rm -rf /tmp/boost*
+
+      - name: Build Linux x64 TinyFSL binaries and verify static deps
+        env:
+          ENABLE_CUDA: ${{ inputs.enable_cuda }}
+        run: |
+          set -euo pipefail
+          DEPS="/tmp/dsistudio-sdk/deps"
+          mkdir -p dist
+
+          sed -i 's/set(CMAKE_EXE_LINKER_FLAGS "-static")/set(CMAKE_EXE_LINKER_FLAGS "-static-libgcc -static-libstdc++")/' \
+            src/topup/CMakeLists.txt src/applytopup/CMakeLists.txt src/bet2/CMakeLists.txt src/eddy/CMakeLists.txt
+
+          for app in $TINYFSL_APPS; do
+            cmake -GNinja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DBLAS_LIBRARIES="$DEPS/lib/libopenblas.a;-pthread;-lm;-ldl" \
+              -DTIPL_DIR="$PWD/src/fsl/include/TIPL" \
+              -DZLIB_INCLUDE_DIR="$DEPS/include" \
+              -DZLIB_LIBRARY="$DEPS/lib/libz.a" \
+              -S "src/$app" -B "build_$app"
+            cmake --build "build_$app" --parallel
+            cp "build_$app/$app" "dist/${app}.glnxa64"
+            strip -sx "dist/${app}.glnxa64"
+            bash scripts/check-linux-deps.sh "dist/${app}.glnxa64" 2.28
+          done
+
+          if [ "$ENABLE_CUDA" = "true" ]; then
+            export PATH="/usr/local/cuda-12.6/bin:$PATH"
+            nvcc --version
+            cmake -GNinja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCUDA_ARCH=all \
+              -DCUDAToolkit_ROOT="/usr/local/cuda-12.6" \
+              -DBLAS_LIBRARIES="$DEPS/lib/libopenblas.a;-pthread;-lm;-ldl" \
+              -DTIPL_DIR="$PWD/src/fsl/include/TIPL" \
+              -DZLIB_INCLUDE_DIR="$DEPS/include" \
+              -DZLIB_LIBRARY="$DEPS/lib/libz.a" \
+              -S src/eddy -B build_eddy_cuda
+            cmake --build build_eddy_cuda --parallel
+            cp build_eddy_cuda/eddy dist/eddy_cuda.glnxa64
+            strip -sx dist/eddy_cuda.glnxa64
+            bash scripts/check-linux-deps.sh dist/eddy_cuda.glnxa64 2.28
+            if readelf -d dist/eddy_cuda.glnxa64 | grep -Eq 'lib(cudart|cublas|cufft|curand|cusolver|cusparse|nvrtc)[^ ]*\.so'; then
+              echo "ERROR: Unexpected dynamic CUDA toolkit dependency in eddy_cuda.glnxa64!" >&2
+              exit 1
+            fi
+          fi
+
+      - name: Upload Linux binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: tinyfsl-linux
+          path: dist/
+
+  build-windows:
+    needs: preflight
+    runs-on: windows-latest
+    steps:
+      - name: Checkout builder scripts & patches
+        uses: actions/checkout@v7
+
+      - name: Checkout frankyeh/TinyFSL
+        uses: actions/checkout@v7
+        with:
+          repository: frankyeh/TinyFSL
+          ref: ${{ needs.preflight.outputs.tinyfsl_sha }}
+          path: src
+
+      - name: Checkout frankyeh/TIPL
+        uses: actions/checkout@v7
+        with:
+          repository: frankyeh/TIPL
+          ref: ${{ needs.preflight.outputs.tipl_sha }}
+          fetch-depth: 0
+          filter: blob:none
+          path: src/fsl/include/TIPL
+
+      - name: Apply TIPL patches
+        shell: bash
+        run: bash scripts/apply-patches.sh --target tipl --dir src/fsl/include/TIPL
+
+      - name: Prepare SDK, Boost headers, and optional CUDA 12.6
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENABLE_CUDA: ${{ inputs.enable_cuda }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          gh release download dsistudio-sdk -p sdk-windows-x64.7z -D $env:RUNNER_TEMP --clobber
+          Remove-Item -Recurse -Force C:\dsistudio-sdk -ErrorAction SilentlyContinue
+          & 7z x "$env:RUNNER_TEMP\sdk-windows-x64.7z" -oC:\ -y | Out-Null
+
+          curl.exe -fsSL --retry 5 "https://archives.boost.io/release/$env:BOOST_VER/source/boost_$env:BOOST_TAG.tar.bz2" -o "$env:RUNNER_TEMP\boost.tar.bz2"
+          tar -xjf "$env:RUNNER_TEMP\boost.tar.bz2" -C $env:RUNNER_TEMP
+          Remove-Item -Recurse -Force src\fsl\include\boost -ErrorAction SilentlyContinue
+          Move-Item "$env:RUNNER_TEMP\boost_$env:BOOST_TAG\boost" src\fsl\include\boost
+          Remove-Item -Recurse -Force "$env:RUNNER_TEMP\boost*" -ErrorAction SilentlyContinue
+
+          if ($env:ENABLE_CUDA -eq "true") {
+            Write-Host "=== Installing CUDA 12.6.3 subpackages ==="
+            curl.exe -fsSL --retry 5 "https://developer.download.nvidia.com/compute/cuda/12.6.3/network_installers/cuda_12.6.3_windows_network.exe" -o "$env:RUNNER_TEMP\cuda_setup.exe"
+            $proc = Start-Process -FilePath "$env:RUNNER_TEMP\cuda_setup.exe" -ArgumentList "-s -n nvcc_12.6 cudart_12.6 thrust_12.6 nvfatbin_12.6 nvjitlink_12.6 cublas_12.6 cublas_dev_12.6" -Wait -PassThru
+            if ($proc.ExitCode -ne 0) { throw "CUDA installer failed with code $($proc.ExitCode)" }
+          }
+
+      - name: Build Windows x64 TinyFSL binaries (/MT) and verify deps
+        shell: pwsh
+        env:
+          ENABLE_CUDA: ${{ inputs.enable_cuda }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vsPath\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vsPath -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+
+          $DEPS = "C:/dsistudio-sdk/deps"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          foreach ($cm in "src/topup/CMakeLists.txt", "src/applytopup/CMakeLists.txt", "src/bet2/CMakeLists.txt", "src/eddy/CMakeLists.txt") {
+            $raw = [IO.File]::ReadAllText($cm)
+            $raw = $raw.Replace('set(CMAKE_EXE_LINKER_FLAGS "-static")', '')
+            $raw = $raw.Replace('set(CMAKE_EXE_LINKER_FLAGS "-static-libgcc -static-libstdc++")', '')
+            [IO.File]::WriteAllText($cm, $raw)
+          }
+
+          foreach ($app in $env:TINYFSL_APPS.Split(" ")) {
+            cmake -GNinja `
+              -DCMAKE_BUILD_TYPE=Release `
+              -DCMAKE_C_COMPILER=cl `
+              -DCMAKE_CXX_COMPILER=cl `
+              -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+              -DBLAS_LIBRARIES="$DEPS/lib/openblas.lib" `
+              -DTIPL_DIR="$PWD/src/fsl/include/TIPL" `
+              -DZLIB_INCLUDE_DIR="$DEPS/include" `
+              -DZLIB_LIBRARY="$DEPS/lib/zlib.lib" `
+              -S "src/$app" -B "build_$app"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build "build_$app" --config Release --parallel
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            Copy-Item "build_$app/$app.exe" "dist/$app.exe" -Force
+            & pwsh -File scripts/check-windows-deps.ps1 -Binary "dist/$app.exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+          if ($env:ENABLE_CUDA -eq "true") {
+            $cudaRoot = "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6"
+            $env:PATH = "$cudaRoot\bin;$env:PATH"
+            & nvcc --version
+
+            cmake -GNinja `
+              -DCMAKE_BUILD_TYPE=Release `
+              -DCMAKE_C_COMPILER=cl `
+              -DCMAKE_CXX_COMPILER=cl `
+              -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+              -DCUDA_ARCH=all `
+              -DCUDAToolkit_ROOT="$cudaRoot" `
+              -DBLAS_LIBRARIES="$DEPS/lib/openblas.lib" `
+              -DTIPL_DIR="$PWD/src/fsl/include/TIPL" `
+              -DZLIB_INCLUDE_DIR="$DEPS/include" `
+              -DZLIB_LIBRARY="$DEPS/lib/zlib.lib" `
+              -S src/eddy -B build_eddy_cuda
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build build_eddy_cuda --config Release --parallel
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            Copy-Item "build_eddy_cuda/eddy.exe" "dist/eddy_cuda.exe" -Force
+            & pwsh -File scripts/check-windows-deps.ps1 -Binary "dist/eddy_cuda.exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Copy-Item "$cudaRoot/bin/cublas64_12.dll", "$cudaRoot/bin/cublasLt64_12.dll" dist/ -Force
+          }
+
+      - name: Upload Windows binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: tinyfsl-windows
+          path: dist/
+
+  release:
+    needs: [preflight, build-macos, build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download all TinyFSL binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: tinyfsl-*
+          path: pack
+          merge-multiple: true
+
+      - name: Verify and package tinyfsl.zip
+        env:
+          ENABLE_CUDA: ${{ inputs.enable_cuda }}
+        run: |
+          set -euo pipefail
+          ls -lh pack/
+          test -f pack/FSL_LICENSE
+          for app in $TINYFSL_APPS; do
+            for ext in glnxa64 maca64 maci64 exe; do
+              if [ ! -f "pack/${app}.${ext}" ]; then
+                echo "ERROR: Missing pack/${app}.${ext}" >&2
+                exit 1
+              fi
+            done
+          done
+          if [ "$ENABLE_CUDA" = "true" ]; then
+            test -f pack/eddy_cuda.glnxa64
+            test -f pack/eddy_cuda.exe
+          fi
+
+          chmod 755 pack/*.glnxa64 pack/*.maca64 pack/*.maci64
+          (cd pack && zip -9 ../tinyfsl.zip *)
+          unzip -l tinyfsl.zip
+
+      - name: Publish rolling tinyfsl release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: tinyfsl
+          TINYFSL_SHA: ${{ needs.preflight.outputs.tinyfsl_sha }}
+          TINYFSL_SHORT: ${{ needs.preflight.outputs.tinyfsl_short }}
+          TIPL_SHA: ${{ needs.preflight.outputs.tipl_sha }}
+          TIPL_SHORT: ${{ needs.preflight.outputs.tipl_short }}
+          ENABLE_CUDA: ${{ inputs.enable_cuda }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"
+
+          CUDA_LABEL="No (CPU only)"
+          if [ "$ENABLE_CUDA" = "true" ]; then
+            CUDA_LABEL="Yes (CUDA 12.6 \`eddy_cuda\` included)"
+          fi
+
+          TITLE="TinyFSL (${TINYFSL_SHORT})"
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat <<EOF > release-notes.md
+          Static cross-platform TinyFSL binaries (\`topup\`, \`applytopup\`, \`bet2\`, \`eddy\`).
+
+          | Item | Value |
+          | :--- | :--- |
+          | Upstream TinyFSL | [frankyeh/TinyFSL@${TINYFSL_SHORT}](https://github.com/frankyeh/TinyFSL/commit/${TINYFSL_SHA}) |
+          | Upstream TIPL + Patch | [frankyeh/TIPL@${TIPL_SHORT}](https://github.com/frankyeh/TIPL/commit/${TIPL_SHA}) (\`patches/tipl/\`) |
+          | CUDA (\`eddy_cuda\`) | ${CUDA_LABEL} |
+          | Workflow | [Run #${GITHUB_RUN_NUMBER}](${RUN_URL}) |
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md
+            gh release upload "$TAG" tinyfsl.zip --clobber
+          else
+            gh release create "$TAG" tinyfsl.zip --title "$TITLE" --notes-file release-notes.md
+          fi

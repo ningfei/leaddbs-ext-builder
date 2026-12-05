@@ -2,26 +2,31 @@
 set -euo pipefail
 
 if [ "$#" -lt 1 ]; then
-  echo "Usage: $0 <binary> [max_glibc_version]" >&2
+  echo "Usage: $0 <binary> [max_glibc_version] [--allow-gui]" >&2
   exit 1
 fi
 
 BIN="$1"
 MAX_GLIBC="${2:-2.28}"
+MODE="${3:-}"
 
 if [ ! -f "$BIN" ]; then
   echo "ERROR: Binary not found: $BIN" >&2
   exit 1
 fi
 
-echo "=== Checking Linux binary: $BIN (max GLIBC: $MAX_GLIBC) ==="
+echo "=== Checking Linux binary: $BIN (max GLIBC: $MAX_GLIBC, mode: ${MODE:-cli}) ==="
 file "$BIN"
 
 LDD_OUT="$(ldd "$BIN")"
 echo "$LDD_OUT"
 
-# Allowed minimal base system libraries only (no libstdc++, no libgcc_s, no third-party .so)
-ALLOWED_REGEX='^(linux-vdso\.so|ld-linux-x86-64\.so|libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|libutil\.so|libresolv\.so)'
+# Allowed minimal base system libraries only (no libstdc++, no libgcc_s, no Qt/HDF5/MATIO/CUDA .so)
+if [ "$MODE" = "--allow-gui" ]; then
+  ALLOWED_REGEX='^(linux-vdso\.so|ld-linux-x86-64\.so|libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|libutil\.so|libresolv\.so|libGL\.so|libGLX\.so|libOpenGL\.so|libGLU\.so|libGLdispatch\.so|libEGL\.so|libX11\.so|libX11-xcb\.so|libXext\.so|libXrender\.so|libXi\.so|libXau\.so|libXdmcp\.so|libXcursor\.so|libXfixes\.so|libXrandr\.so|libSM\.so|libICE\.so|libuuid\.so|libxcb.*\.so|libxkbcommon.*\.so|libfontconfig\.so|libfreetype\.so|libexpat\.so|libz\.so|libbz2\.so|libpng16\.so|libglib-2\.0\.so|libgthread-2\.0\.so|libpcre\.so)'
+else
+  ALLOWED_REGEX='^(linux-vdso\.so|ld-linux-x86-64\.so|libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|libutil\.so|libresolv\.so)'
+fi
 
 BAD_LIBS=""
 while IFS= read -r line; do

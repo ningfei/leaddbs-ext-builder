@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ningfei Li <ningfei.li@gmail.com>
+Date: Sat, 5 Dec 2026 23:05:55 +0800
+Subject: [PATCH 4/4] Fall back to CPU when CUDA is unavailable and suppress
+ license popup in CLI/MATLAB
+
+
+diff --git a/main.cpp b/main.cpp
+index 3e6c4d759e977036e173c57b1d4912f23a08eca1..c589586727c9415d77c96736a563b3ef616af78d 100644
+--- a/main.cpp
++++ b/main.cpp
+@@ -324,9 +324,7 @@ bool init_application(void)
+         if(!has_cuda)
+         {
+             tipl::has_gpu = false;
+-            if(tipl::show_prog)
+-                QMessageBox::critical(nullptr,"ERROR",cuda_msg.c_str());
+-            return false;
++            tipl::out() << "CUDA unavailable (" << cuda_msg << "); falling back to multi-thread CPU computation";
+         }
+         else
+             tipl::out() << "Enable multi-thread CPU/GPU computation";
+diff --git a/mainwindow.cpp b/mainwindow.cpp
+index 50bbf1af4958413a629222709ec3121df36b33b6..a2c51c60be2fdb160f10448e8d47ec9578a75051 100644
+--- a/mainwindow.cpp
++++ b/mainwindow.cpp
+@@ -497,6 +497,9 @@ MainWindow::MainWindow(QWidget *parent) :
+                                            username.toHtmlEscaped()+"</td></tr><tr><td style='color:#67676c;padding:2px 14px 2px 0px;'>Registering information</td><td style='padding:2px 0px;'>"+
+                                            (host_name+", "+address).toHtmlEscaped()+"</td></tr></table>");
+ 
++        if(QCoreApplication::arguments().size() <= 1 &&
++           !tipl::isRunningUnderMatlab() &&
++           !settings.value("license_accepted",false).toBool())
+         {
+             QString license_text;
+             {
+@@ -559,6 +562,7 @@ MainWindow::MainWindow(QWidget *parent) :
+             accept->setObjectName("login_accept");
+             accept->setDefault(true);
+             auto* decline = new QPushButton("Decline && Exit");
++            connect(accept,&QPushButton::clicked,this,[this](){settings.setValue("license_accepted",true);});
+             connect(accept,&QPushButton::clicked,dialog,&QDialog::close);
+             connect(accept,&QPushButton::clicked,this,&MainWindow::login);
+             connect(decline,&QPushButton::clicked,dialog,&QDialog::close);

@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ningfei Li <ningfei.li@gmail.com>
+Date: Sat, 5 Dec 2026 23:05:55 +0800
+Subject: [PATCH 1/4] Use MATIO to write v7.3 MAT tract files
+
+
+diff --git a/libs/tracking/tract_model.cpp b/libs/tracking/tract_model.cpp
+index d28e8171097290a4b28b4e905b588997f73cbc2a..36b70fcfacef35a3a92084f00f0b5589e2ebef54 100644
+--- a/libs/tracking/tract_model.cpp
++++ b/libs/tracking/tract_model.cpp
+@@ -25,6 +25,7 @@
+ #include "tracking_method.hpp"
+ 
+ #include <filesystem>
++#include <matio.h>
+ 
+ void prepare_idx(const std::filesystem::path& file_name,std::shared_ptr<tipl::io::gz_istream> in);
+ void save_idx(const std::filesystem::path& file_name,std::shared_ptr<tipl::io::gz_istream> in);
+@@ -1935,8 +1936,9 @@ bool TractModel::save_tracts_to_file(const std::filesystem::path& file_name)
+     }
+     if (tipl::ends_with(file_name.u8string(),".mat"))
+     {
+-        tipl::io::mat_write out(file_name);
+-        if(!out)
++        std::string mat_path = file_name.u8string();
++        mat_t *matfp = Mat_CreateVer(mat_path.c_str(),nullptr,MAT_FT_DEFAULT);
++        if(matfp == nullptr)
+             return false;
+         std::vector<float> buf;
+         std::vector<unsigned int> length;
+@@ -1945,8 +1947,25 @@ bool TractModel::save_tracts_to_file(const std::filesystem::path& file_name)
+             length.push_back((unsigned int)tract_data[index].size()/3);
+             std::copy(tract_data[index].begin(),tract_data[index].end(),std::back_inserter(buf));
+         }
+-        out.write("tracts",buf,3);
+-        out.write("length",length);
++
++        size_t dims[2] = {3, buf.size()/3};
++        matvar_t *matvar = Mat_VarCreate("tracts",MAT_C_SINGLE,MAT_T_SINGLE,2,dims,buf.empty() ? nullptr : buf.data(),MAT_F_DONT_COPY_DATA);
++        if(matvar != nullptr)
++        {
++            Mat_VarWrite(matfp,matvar,MAT_COMPRESSION_NONE);
++            Mat_VarFree(matvar);
++        }
++
++        dims[0] = 1;
++        dims[1] = length.size();
++        matvar = Mat_VarCreate("length",MAT_C_UINT32,MAT_T_UINT32,2,dims,length.empty() ? nullptr : length.data(),MAT_F_DONT_COPY_DATA);
++        if(matvar != nullptr)
++        {
++            Mat_VarWrite(matfp,matvar,MAT_COMPRESSION_NONE);
++            Mat_VarFree(matvar);
++        }
++
++        Mat_Close(matfp);
+         return true;
+     }
+     if (tipl::ends_with(file_name.u8string(),{".nii",".nii.gz"}))

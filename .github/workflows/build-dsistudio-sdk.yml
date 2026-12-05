@@ -1,0 +1,730 @@
+name: Build DSI-Studio Static SDK
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_macos:
+        description: "Build macOS Universal (arm64 + x86_64) SDK"
+        required: false
+        default: true
+        type: boolean
+      build_linux:
+        description: "Build Linux x64 (manylinux_2_28 / Rocky 8) SDK"
+        required: false
+        default: true
+        type: boolean
+      build_windows:
+        description: "Build Windows x64 (MSVC /MT) SDK"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  QT_VER: "6.8.3"
+  QT_MM: "6.8"
+  ZLIB_VER: "1.3.1"
+  LIBAEC_VER: "1.1.8"
+  HDF5_VER: "1.14.6"
+  MATIO_VER: "1.5.30"
+  OPENBLAS_VER: "0.3.34"
+
+jobs:
+  sdk-macos:
+    if: ${{ inputs.build_macos }}
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - name: Ensure build tools are installed
+        run: |
+          set -euo pipefail
+          for pkg in ninja zstd; do
+            command -v "$pkg" >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install "$pkg"
+          done
+
+      - name: Build zlib, libaec (szip), HDF5, and MATIO (Universal2)
+        run: |
+          set -euo pipefail
+          SDK="/tmp/dsistudio-sdk"
+          DEPS="$SDK/deps"
+          WORK="$RUNNER_TEMP/sdk-src"
+          rm -rf "$SDK" "$WORK"
+          mkdir -p "$DEPS" "$WORK"
+          cd "$WORK"
+
+          COMMON_CMAKE=(
+            -GNinja
+            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+            -DCMAKE_INSTALL_PREFIX="$DEPS"
+            -DCMAKE_PREFIX_PATH="$DEPS"
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+          )
+
+          echo "=== 1/4 Building zlib ${ZLIB_VER} ==="
+          curl -fsSL --retry 5 "https://github.com/madler/zlib/releases/download/v${ZLIB_VER}/zlib-${ZLIB_VER}.tar.gz" -o zlib.tar.gz
+          tar xzf zlib.tar.gz
+          cmake "${COMMON_CMAKE[@]}" -DZLIB_BUILD_EXAMPLES=OFF -S "zlib-${ZLIB_VER}" -B build-zlib
+          cmake --build build-zlib --parallel
+          cmake --install build-zlib
+          rm -f "$DEPS"/lib/libz*.dylib
+
+          echo "=== 2/4 Building libaec ${LIBAEC_VER} (SZIP) ==="
+          curl -fsSL --retry 5 "https://github.com/MathisRosenhauer/libaec/releases/download/v${LIBAEC_VER}/libaec-${LIBAEC_VER}.tar.gz" -o libaec.tar.gz
+          tar xzf libaec.tar.gz
+          cmake "${COMMON_CMAKE[@]}" -DBUILD_STATIC_LIBS=ON -DBUILD_TESTING=OFF -S "libaec-${LIBAEC_VER}" -B build-libaec
+          cmake --build build-libaec --parallel
+          cmake --install build-libaec
+          rm -f "$DEPS"/lib/libaec*.dylib "$DEPS"/lib/libsz*.dylib
+          libtool -static -o "$DEPS/lib/libszip.a" "$DEPS/lib/libsz.a" "$DEPS/lib/libaec.a"
+
+          echo "=== 3/4 Building HDF5 ${HDF5_VER} ==="
+          curl -fsSL --retry 5 "https://github.com/HDFGroup/hdf5/releases/download/hdf5_${HDF5_VER}/hdf5-${HDF5_VER}.tar.gz" -o hdf5.tar.gz
+          tar xzf hdf5.tar.gz
+          cmake "${COMMON_CMAKE[@]}" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_STATIC_LIBS=ON \
+            -DBUILD_TESTING=OFF \
+            -DHDF5_BUILD_TOOLS=OFF \
+            -DHDF5_BUILD_EXAMPLES=OFF \
+            -DHDF5_BUILD_HL_LIB=OFF \
+            -DHDF5_ENABLE_Z_LIB_SUPPORT=ON \
+            -DHDF5_USE_ZLIB_STATIC=ON \
+            -DHDF5_ENABLE_SZIP_SUPPORT=ON \
+            -DHDF5_USE_LIBAEC_STATIC=ON \
+            -DZLIB_INCLUDE_DIR="$DEPS/include" \
+            -DZLIB_LIBRARY="$DEPS/lib/libz.a" \
+            -S "hdf5-${HDF5_VER}" -B build-hdf5
+          cmake --build build-hdf5 --parallel
+          cmake --install build-hdf5
+          if [ ! -f "$DEPS/lib/libhdf5.a" ] && [ -f "$DEPS/lib/libhdf5-static.a" ]; then
+            cp "$DEPS/lib/libhdf5-static.a" "$DEPS/lib/libhdf5.a"
+          fi
+
+          echo "=== 4/4 Building MATIO ${MATIO_VER} (default v7.3) ==="
+          curl -fsSL --retry 5 "https://github.com/tbeu/matio/releases/download/v${MATIO_VER}/matio-${MATIO_VER}.tar.gz" -o matio.tar.gz
+          tar xzf matio.tar.gz
+          cmake "${COMMON_CMAKE[@]}" \
+            -DMATIO_SHARED=OFF \
+            -DMATIO_PIC=ON \
+            -DMATIO_MAT73=ON \
+            -DMATIO_WITH_HDF5=ON \
+            -DMATIO_WITH_ZLIB=ON \
+            -DMATIO_DEFAULT_FILE_VERSION=7.3 \
+            -DMATIO_BUILD_TESTING=OFF \
+            -DHDF5_USE_STATIC_LIBRARIES=ON \
+            -DZLIB_INCLUDE_DIR="$DEPS/include" \
+            -DZLIB_LIBRARY="$DEPS/lib/libz.a" \
+            -S "matio-${MATIO_VER}" -B build-matio
+          cmake --build build-matio --parallel
+          cmake --install build-matio
+          ls -lh "$DEPS/lib"
+
+      - name: Build Qt ${QT_VER} Static (qtbase, qtsvg, qtimageformats, patched qtcharts)
+        run: |
+          set -euo pipefail
+          SDK="/tmp/dsistudio-sdk"
+          DEPS="$SDK/deps"
+          QT_PREFIX="$SDK/qt6"
+          WORK="$RUNNER_TEMP/qt-src"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          cd "$WORK"
+
+          fetch_qt() {
+            local mod="$1"
+            local file="${mod}-everywhere-src-${QT_VER}.tar.xz"
+            curl -fsSL --retry 3 "https://mirrors.dotsrc.org/qtproject/archive/qt/${QT_MM}/${QT_VER}/submodules/${file}" -o "$file" \
+              || curl -fsSL --retry 5 "https://download.qt.io/archive/qt/${QT_MM}/${QT_VER}/submodules/${file}" -o "$file"
+            tar xJf "$file"
+            rm -f "$file"
+          }
+
+          for mod in qtbase qtsvg qtimageformats qtcharts; do
+            echo "=== Downloading ${mod} ${QT_VER} ==="
+            fetch_qt "$mod"
+          done
+
+          echo "=== Patching qtcharts GLWidget -> QtChartsGLWidget ==="
+          python3 - "${WORK}/qtcharts-everywhere-src-${QT_VER}/src/charts" <<'PY'
+          import pathlib, re, sys
+          charts_dir = pathlib.Path(sys.argv[1])
+          targets = ["glwidget_p.h", "glwidget.cpp", "chartpresenter_p.h", "chartpresenter.cpp", "qabstractseries.h"]
+          total = 0
+          for name in targets:
+              p = charts_dir / name
+              txt = p.read_text(encoding="utf-8")
+              new_txt, n = re.subn(r"\bGLWidget\b", "QtChartsGLWidget", txt)
+              new_txt = new_txt.replace("GLWIDGET_P_H", "QTCHARTS_GLWIDGET_P_H")
+              assert n > 0, f"Expected GLWidget occurrence in {p}"
+              p.write_text(new_txt, encoding="utf-8")
+              total += n
+          print(f"Patched {total} GLWidget occurrences across {len(targets)} files.")
+          PY
+
+          echo "=== Building qtbase ==="
+          mkdir build-qtbase && cd build-qtbase
+          "../qtbase-everywhere-src-${QT_VER}/configure" \
+            -prefix "$QT_PREFIX" \
+            -release -static -opensource -confirm-license \
+            -nomake examples -nomake tests \
+            -no-dbus -no-icu -no-zstd -no-sql-sqlite \
+            -no-feature-sql -no-feature-printsupport -no-feature-testlib -no-feature-concurrent \
+            -qt-pcre -qt-harfbuzz -qt-libpng -qt-libjpeg \
+            -securetransport \
+            -- \
+            -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DQT_NO_APPLE_SDK_MAX_VERSION_CHECK=ON \
+            -DZLIB_USE_STATIC_LIBS=ON \
+            -DZLIB_INCLUDE_DIR="$DEPS/include" \
+            -DZLIB_LIBRARY="$DEPS/lib/libz.a"
+          cmake --build . --parallel
+          cmake --install .
+          cd "$WORK"
+          rm -rf build-qtbase "qtbase-everywhere-src-${QT_VER}"
+
+          for mod in qtsvg qtimageformats qtcharts; do
+            echo "=== Building ${mod} ==="
+            "$QT_PREFIX/bin/qt-cmake" -GNinja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+              -DQT_NO_APPLE_SDK_MAX_VERSION_CHECK=ON \
+              -S "${mod}-everywhere-src-${QT_VER}" \
+              -B "build-${mod}"
+            cmake --build "build-${mod}" --parallel
+            cmake --install "build-${mod}"
+            rm -rf "build-${mod}" "${mod}-everywhere-src-${QT_VER}"
+          done
+
+          echo "=== Normalizing Xcode SDK path references & verifying QtChartsGLWidget ==="
+          python3 - "$QT_PREFIX" <<'PY'
+          import pathlib, re, sys
+          root = pathlib.Path(sys.argv[1])
+          pat = re.compile(r"MacOSX\d+(?:\.\d+)*\.sdk")
+          changed = 0
+          for p in list(root.rglob("*.cmake")) + list(root.rglob("*.prl")) + list(root.rglob("*.pri")):
+              try:
+                  s = p.read_text(encoding="utf-8")
+              except Exception:
+                  continue
+              ns = pat.sub("MacOSX.sdk", s)
+              if ns != s:
+                  p.write_text(ns, encoding="utf-8")
+                  changed += 1
+          print(f"Normalized Xcode SDK version in {changed} files.")
+          PY
+
+          if nm -arch arm64 "$QT_PREFIX/lib/libQt6Charts.a" 2>/dev/null | grep -q "8GLWidget"; then
+            echo "ERROR: Unrenamed GLWidget symbol still present in libQt6Charts.a!" >&2
+            exit 1
+          fi
+          nm -arch arm64 "$QT_PREFIX/lib/libQt6Charts.a" 2>/dev/null | grep -q "16QtChartsGLWidget"
+
+          tar -C /tmp -cf - dsistudio-sdk | zstd -T0 -19 -o "$GITHUB_WORKSPACE/sdk-macos-universal.tar.zst"
+          ls -lh "$GITHUB_WORKSPACE/sdk-macos-universal.tar.zst"
+
+      - name: Upload macOS SDK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: sdk-macos-universal
+          path: sdk-macos-universal.tar.zst
+
+  sdk-linux:
+    if: ${{ inputs.build_linux }}
+    runs-on: ubuntu-latest
+    container:
+      image: quay.io/pypa/manylinux_2_28_x86_64
+    timeout-minutes: 180
+    steps:
+      - name: Install X11, OpenGL, and build dependencies
+        run: |
+          set -euo pipefail
+          yum install -y \
+            perl python3 ninja-build zstd xz bzip2 curl tar \
+            mesa-libGL-devel mesa-libGLU-devel mesa-libEGL-devel \
+            libX11-devel libXext-devel libXrender-devel libXi-devel \
+            libXcursor-devel libXfixes-devel libXrandr-devel libSM-devel libICE-devel \
+            libxkbcommon-devel libxkbcommon-x11-devel \
+            libxcb-devel xcb-util-devel xcb-util-image-devel \
+            xcb-util-keysyms-devel xcb-util-renderutil-devel xcb-util-wm-devel \
+            fontconfig-devel freetype-devel openssl-devel
+
+      - name: Build zlib, libaec (szip), HDF5, MATIO, and OpenBLAS (Linux x64)
+        run: |
+          set -euo pipefail
+          SDK="/tmp/dsistudio-sdk"
+          DEPS="$SDK/deps"
+          WORK="/tmp/sdk-src"
+          rm -rf "$SDK" "$WORK"
+          mkdir -p "$DEPS" "$WORK"
+          cd "$WORK"
+
+          if command -v ninja >/dev/null 2>&1; then
+            GEN=(-G Ninja)
+          else
+            GEN=(-G "Unix Makefiles")
+          fi
+
+          COMMON_CMAKE=(
+            "${GEN[@]}"
+            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_INSTALL_PREFIX="$DEPS"
+            -DCMAKE_PREFIX_PATH="$DEPS"
+            -DCMAKE_INSTALL_LIBDIR=lib
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+          )
+
+          echo "=== 1/5 Building zlib ${ZLIB_VER} ==="
+          curl -fsSL --retry 5 "https://github.com/madler/zlib/releases/download/v${ZLIB_VER}/zlib-${ZLIB_VER}.tar.gz" -o zlib.tar.gz
+          tar xzf zlib.tar.gz
+          cmake "${COMMON_CMAKE[@]}" -DZLIB_BUILD_EXAMPLES=OFF -S "zlib-${ZLIB_VER}" -B build-zlib
+          cmake --build build-zlib --parallel
+          cmake --install build-zlib
+          rm -f "$DEPS"/lib/libz.so*
+
+          echo "=== 2/5 Building libaec ${LIBAEC_VER} (SZIP) ==="
+          curl -fsSL --retry 5 "https://github.com/MathisRosenhauer/libaec/releases/download/v${LIBAEC_VER}/libaec-${LIBAEC_VER}.tar.gz" -o libaec.tar.gz
+          tar xzf libaec.tar.gz
+          cmake "${COMMON_CMAKE[@]}" -DBUILD_STATIC_LIBS=ON -DBUILD_TESTING=OFF -S "libaec-${LIBAEC_VER}" -B build-libaec
+          cmake --build build-libaec --parallel
+          cmake --install build-libaec
+          rm -f "$DEPS"/lib/libaec.so* "$DEPS"/lib/libsz.so*
+          ar -M <<EOF
+          CREATE $DEPS/lib/libszip.a
+          ADDLIB $DEPS/lib/libsz.a
+          ADDLIB $DEPS/lib/libaec.a
+          SAVE
+          END
+          EOF
+          ranlib "$DEPS/lib/libszip.a"
+
+          echo "=== 3/5 Building HDF5 ${HDF5_VER} ==="
+          curl -fsSL --retry 5 "https://github.com/HDFGroup/hdf5/releases/download/hdf5_${HDF5_VER}/hdf5-${HDF5_VER}.tar.gz" -o hdf5.tar.gz
+          tar xzf hdf5.tar.gz
+          cmake "${COMMON_CMAKE[@]}" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_STATIC_LIBS=ON \
+            -DBUILD_TESTING=OFF \
+            -DHDF5_BUILD_TOOLS=OFF \
+            -DHDF5_BUILD_EXAMPLES=OFF \
+            -DHDF5_BUILD_HL_LIB=OFF \
+            -DHDF5_ENABLE_Z_LIB_SUPPORT=ON \
+            -DHDF5_USE_ZLIB_STATIC=ON \
+            -DHDF5_ENABLE_SZIP_SUPPORT=ON \
+            -DHDF5_USE_LIBAEC_STATIC=ON \
+            -DZLIB_INCLUDE_DIR="$DEPS/include" \
+            -DZLIB_LIBRARY="$DEPS/lib/libz.a" \
+            -S "hdf5-${HDF5_VER}" -B build-hdf5
+          cmake --build build-hdf5 --parallel
+          cmake --install build-hdf5
+          if [ ! -f "$DEPS/lib/libhdf5.a" ] && [ -f "$DEPS/lib/libhdf5-static.a" ]; then
+            cp "$DEPS/lib/libhdf5-static.a" "$DEPS/lib/libhdf5.a"
+          fi
+
+          echo "=== 4/5 Building MATIO ${MATIO_VER} (default v7.3) ==="
+          curl -fsSL --retry 5 "https://github.com/tbeu/matio/releases/download/v${MATIO_VER}/matio-${MATIO_VER}.tar.gz" -o matio.tar.gz
+          tar xzf matio.tar.gz
+          cmake "${COMMON_CMAKE[@]}" \
+            -DMATIO_SHARED=OFF \
+            -DMATIO_PIC=ON \
+            -DMATIO_MAT73=ON \
+            -DMATIO_WITH_HDF5=ON \
+            -DMATIO_WITH_ZLIB=ON \
+            -DMATIO_DEFAULT_FILE_VERSION=7.3 \
+            -DMATIO_BUILD_TESTING=OFF \
+            -DHDF5_USE_STATIC_LIBRARIES=ON \
+            -DZLIB_INCLUDE_DIR="$DEPS/include" \
+            -DZLIB_LIBRARY="$DEPS/lib/libz.a" \
+            -S "matio-${MATIO_VER}" -B build-matio
+          cmake --build build-matio --parallel
+          cmake --install build-matio
+
+          echo "=== 5/5 Building OpenBLAS ${OPENBLAS_VER} (pure C + f2c LAPACK, DYNAMIC_ARCH) ==="
+          curl -fsSL --retry 5 "https://github.com/OpenMathLib/OpenBLAS/releases/download/v${OPENBLAS_VER}/OpenBLAS-${OPENBLAS_VER}.tar.gz" -o openblas.tar.gz
+          tar xzf openblas.tar.gz
+          cmake "${COMMON_CMAKE[@]}" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_STATIC_LIBS=ON \
+            -DBUILD_TESTING=OFF \
+            -DBUILD_LAPACK_DEPRECATED=OFF \
+            -DNOFORTRAN=ON \
+            -DBUILD_WITHOUT_LAPACK=OFF \
+            -DDYNAMIC_ARCH=ON \
+            -DUSE_OPENMP=OFF \
+            -DUSE_THREAD=ON \
+            -S "OpenBLAS-${OPENBLAS_VER}" -B build-openblas
+          cmake --build build-openblas --parallel
+          cmake --install build-openblas
+          ls -lh "$DEPS/lib"
+
+      - name: Build Qt ${QT_VER} Static (qtbase, qtsvg, qtimageformats, patched qtcharts)
+        run: |
+          set -euo pipefail
+          SDK="/tmp/dsistudio-sdk"
+          DEPS="$SDK/deps"
+          QT_PREFIX="$SDK/qt6"
+          WORK="/tmp/qt-src"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          cd "$WORK"
+
+          fetch_qt() {
+            local mod="$1"
+            local file="${mod}-everywhere-src-${QT_VER}.tar.xz"
+            curl -fsSL --retry 3 "https://mirrors.dotsrc.org/qtproject/archive/qt/${QT_MM}/${QT_VER}/submodules/${file}" -o "$file" \
+              || curl -fsSL --retry 5 "https://download.qt.io/archive/qt/${QT_MM}/${QT_VER}/submodules/${file}" -o "$file"
+            tar xJf "$file"
+            rm -f "$file"
+          }
+
+          for mod in qtbase qtsvg qtimageformats qtcharts; do
+            echo "=== Downloading ${mod} ${QT_VER} ==="
+            fetch_qt "$mod"
+          done
+
+          echo "=== Patching qtcharts GLWidget -> QtChartsGLWidget ==="
+          python3 - "${WORK}/qtcharts-everywhere-src-${QT_VER}/src/charts" <<'PY'
+          import pathlib, re, sys
+          charts_dir = pathlib.Path(sys.argv[1])
+          targets = ["glwidget_p.h", "glwidget.cpp", "chartpresenter_p.h", "chartpresenter.cpp", "qabstractseries.h"]
+          total = 0
+          for name in targets:
+              p = charts_dir / name
+              txt = p.read_text(encoding="utf-8")
+              new_txt, n = re.subn(r"\bGLWidget\b", "QtChartsGLWidget", txt)
+              new_txt = new_txt.replace("GLWIDGET_P_H", "QTCHARTS_GLWIDGET_P_H")
+              assert n > 0, f"Expected GLWidget occurrence in {p}"
+              p.write_text(new_txt, encoding="utf-8")
+              total += n
+          print(f"Patched {total} GLWidget occurrences across {len(targets)} files.")
+          PY
+
+          echo "=== Building qtbase ==="
+          mkdir build-qtbase && cd build-qtbase
+          "../qtbase-everywhere-src-${QT_VER}/configure" \
+            -prefix "$QT_PREFIX" \
+            -release -static -opensource -confirm-license \
+            -nomake examples -nomake tests \
+            -no-dbus -no-icu -no-zstd -no-sql-sqlite \
+            -no-feature-sql -no-feature-printsupport -no-feature-testlib -no-feature-concurrent \
+            -qt-pcre -qt-harfbuzz -qt-libpng -qt-libjpeg \
+            -fontconfig -system-freetype -xcb -opengl desktop -openssl-runtime \
+            -- \
+            -DZLIB_USE_STATIC_LIBS=ON \
+            -DZLIB_INCLUDE_DIR="$DEPS/include" \
+            -DZLIB_LIBRARY="$DEPS/lib/libz.a"
+          cmake --build . --parallel
+          cmake --install .
+          cd "$WORK"
+          rm -rf build-qtbase "qtbase-everywhere-src-${QT_VER}"
+
+          for mod in qtsvg qtimageformats qtcharts; do
+            echo "=== Building ${mod} ==="
+            "$QT_PREFIX/bin/qt-cmake" \
+              -DCMAKE_BUILD_TYPE=Release \
+              -S "${mod}-everywhere-src-${QT_VER}" \
+              -B "build-${mod}"
+            cmake --build "build-${mod}" --parallel
+            cmake --install "build-${mod}"
+            rm -rf "build-${mod}" "${mod}-everywhere-src-${QT_VER}"
+          done
+
+          if nm "$QT_PREFIX/lib/libQt6Charts.a" 2>/dev/null | grep -q "8GLWidget"; then
+            echo "ERROR: Unrenamed GLWidget symbol still present in libQt6Charts.a!" >&2
+            exit 1
+          fi
+          nm "$QT_PREFIX/lib/libQt6Charts.a" 2>/dev/null | grep -q "16QtChartsGLWidget"
+
+          rm -rf "$WORK" /tmp/sdk-src
+          tar -C /tmp -cf - dsistudio-sdk | zstd -T0 -19 -o "$GITHUB_WORKSPACE/sdk-linux-x64.tar.zst"
+          ls -lh "$GITHUB_WORKSPACE/sdk-linux-x64.tar.zst"
+
+      - name: Upload Linux SDK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: sdk-linux-x64
+          path: sdk-linux-x64.tar.zst
+
+  sdk-windows:
+    if: ${{ inputs.build_windows }}
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - name: Build zlib, libaec (szip), HDF5, MATIO, and OpenBLAS (Windows x64 /MT)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vsPath\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vsPath -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+
+          $SDK = "C:/dsistudio-sdk"
+          $DEPS = "$SDK/deps"
+          $WORK = "C:/sdk-src"
+          Remove-Item -Recurse -Force $SDK, $WORK -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $DEPS, $WORK | Out-Null
+          Set-Location $WORK
+
+          $commonCmake = @(
+            "-GNinja",
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DCMAKE_C_COMPILER=cl",
+            "-DCMAKE_CXX_COMPILER=cl",
+            "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+            "-DCMAKE_INSTALL_PREFIX=$DEPS",
+            "-DCMAKE_PREFIX_PATH=$DEPS"
+          )
+
+          Write-Host "=== 1/5 Building zlib $env:ZLIB_VER ==="
+          curl.exe -fsSL --retry 5 "https://github.com/madler/zlib/releases/download/v$env:ZLIB_VER/zlib-$env:ZLIB_VER.tar.gz" -o zlib.tar.gz
+          tar -xzf zlib.tar.gz
+          cmake @commonCmake -DZLIB_BUILD_EXAMPLES=OFF -S "zlib-$env:ZLIB_VER" -B build-zlib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-zlib --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-zlib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item "$DEPS/bin/*zlib*.dll", "$DEPS/lib/zlib.lib" -Force -ErrorAction SilentlyContinue
+          Copy-Item "$DEPS/lib/zlibstatic.lib" "$DEPS/lib/zlib.lib" -Force
+
+          Write-Host "=== 2/5 Building libaec $env:LIBAEC_VER (SZIP) ==="
+          curl.exe -fsSL --retry 5 "https://github.com/MathisRosenhauer/libaec/releases/download/v$env:LIBAEC_VER/libaec-$env:LIBAEC_VER.tar.gz" -o libaec.tar.gz
+          tar -xzf libaec.tar.gz
+          cmake @commonCmake -DBUILD_STATIC_LIBS=ON -DBUILD_TESTING=OFF -S "libaec-$env:LIBAEC_VER" -B build-libaec
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-libaec --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-libaec
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item "$DEPS/bin/*aec*.dll", "$DEPS/bin/*szip*.dll" -Force -ErrorAction SilentlyContinue
+          $szStatic = Get-ChildItem "$DEPS/lib/*sz*static*.lib", "$DEPS/lib/szip.lib", "$DEPS/lib/sz.lib" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $aecStatic = Get-ChildItem "$DEPS/lib/*aec*static*.lib", "$DEPS/lib/aec.lib" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $szStatic -or -not $aecStatic) {
+            Get-ChildItem "$DEPS/lib"
+            throw "Failed to locate static libaec/szip libraries"
+          }
+          & lib.exe /NOLOGO "/OUT:$DEPS/lib/libszip.lib" $szStatic.FullName $aecStatic.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Write-Host "=== 3/5 Building HDF5 $env:HDF5_VER ==="
+          curl.exe -fsSL --retry 5 "https://github.com/HDFGroup/hdf5/releases/download/hdf5_$env:HDF5_VER/hdf5-$env:HDF5_VER.tar.gz" -o hdf5.tar.gz
+          tar -xzf hdf5.tar.gz
+          cmake @commonCmake `
+            -DBUILD_SHARED_LIBS=OFF `
+            -DBUILD_STATIC_LIBS=ON `
+            -DBUILD_TESTING=OFF `
+            -DHDF5_BUILD_TOOLS=OFF `
+            -DHDF5_BUILD_EXAMPLES=OFF `
+            -DHDF5_BUILD_HL_LIB=OFF `
+            -DHDF5_ENABLE_Z_LIB_SUPPORT=ON `
+            -DHDF5_USE_ZLIB_STATIC=ON `
+            -DHDF5_ENABLE_SZIP_SUPPORT=ON `
+            -DHDF5_USE_LIBAEC_STATIC=ON `
+            -DZLIB_INCLUDE_DIR="$DEPS/include" `
+            -DZLIB_LIBRARY="$DEPS/lib/zlib.lib" `
+            -S "hdf5-$env:HDF5_VER" -B build-hdf5
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-hdf5 --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-hdf5
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "$DEPS/lib/libhdf5.lib")) {
+            $h5Lib = Get-ChildItem "$DEPS/lib/*hdf5*.lib" | Where-Object { $_.Name -notlike "*hl*" -and $_.Name -notlike "*cpp*" } | Select-Object -First 1
+            Copy-Item $h5Lib.FullName "$DEPS/lib/libhdf5.lib" -Force
+          }
+
+          Write-Host "=== 4/5 Building MATIO $env:MATIO_VER (default v7.3) ==="
+          curl.exe -fsSL --retry 5 "https://github.com/tbeu/matio/releases/download/v$env:MATIO_VER/matio-$env:MATIO_VER.tar.gz" -o matio.tar.gz
+          tar -xzf matio.tar.gz
+          cmake @commonCmake `
+            -DMATIO_SHARED=OFF `
+            -DMATIO_MAT73=ON `
+            -DMATIO_WITH_HDF5=ON `
+            -DMATIO_WITH_ZLIB=ON `
+            -DMATIO_DEFAULT_FILE_VERSION=7.3 `
+            -DMATIO_BUILD_TESTING=OFF `
+            -DHDF5_USE_STATIC_LIBRARIES=ON `
+            -DZLIB_INCLUDE_DIR="$DEPS/include" `
+            -DZLIB_LIBRARY="$DEPS/lib/zlib.lib" `
+            -S "matio-$env:MATIO_VER" -B build-matio
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-matio --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-matio
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "$DEPS/lib/libmatio.lib") -and (Test-Path "$DEPS/lib/matio.lib")) {
+            Copy-Item "$DEPS/lib/matio.lib" "$DEPS/lib/libmatio.lib" -Force
+          }
+
+          Write-Host "=== 5/5 Building OpenBLAS $env:OPENBLAS_VER (pure C + f2c LAPACK, DYNAMIC_ARCH) ==="
+          curl.exe -fsSL --retry 5 "https://github.com/OpenMathLib/OpenBLAS/releases/download/v$env:OPENBLAS_VER/OpenBLAS-$env:OPENBLAS_VER.tar.gz" -o openblas.tar.gz
+          tar -xzf openblas.tar.gz
+          cmake @commonCmake `
+            -DBUILD_SHARED_LIBS=OFF `
+            -DBUILD_STATIC_LIBS=ON `
+            -DBUILD_TESTING=OFF `
+            -DBUILD_LAPACK_DEPRECATED=OFF `
+            -DNOFORTRAN=ON `
+            -DBUILD_WITHOUT_LAPACK=OFF `
+            -DDYNAMIC_ARCH=ON `
+            -DUSE_OPENMP=OFF `
+            -DUSE_THREAD=ON `
+            -S "OpenBLAS-$env:OPENBLAS_VER" -B build-openblas
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-openblas --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build-openblas
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "$DEPS/lib/openblas.lib")) {
+            $obLib = Get-ChildItem "$DEPS/lib/*openblas*.lib" | Select-Object -First 1
+            Copy-Item $obLib.FullName "$DEPS/lib/openblas.lib" -Force
+          }
+          Get-ChildItem "$DEPS/lib"
+
+      - name: Build Qt ${QT_VER} Static (qtbase, qtsvg, qtimageformats, patched qtcharts)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vsPath\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vsPath -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+
+          $SDK = "C:/dsistudio-sdk"
+          $DEPS = "$SDK/deps"
+          $QT_PREFIX = "$SDK/qt6"
+          $WORK = "C:/qt-src"
+          Remove-Item -Recurse -Force $WORK, "C:/sdk-src" -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $WORK | Out-Null
+          Set-Location $WORK
+
+          foreach ($mod in "qtbase", "qtsvg", "qtimageformats", "qtcharts") {
+            $file = "${mod}-everywhere-src-$env:QT_VER.tar.xz"
+            Write-Host "=== Downloading $mod $env:QT_VER ==="
+            curl.exe -fsSL --retry 3 "https://mirrors.dotsrc.org/qtproject/archive/qt/$env:QT_MM/$env:QT_VER/submodules/$file" -o $file
+            if ($LASTEXITCODE -ne 0) {
+              curl.exe -fsSL --retry 5 "https://download.qt.io/archive/qt/$env:QT_MM/$env:QT_VER/submodules/$file" -o $file
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+            & 7z x $file -so | & 7z x -si -ttar -y | Out-Null
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Remove-Item $file -Force
+          }
+
+          Write-Host "=== Patching qtcharts GLWidget -> QtChartsGLWidget ==="
+          $chartsDir = "$WORK/qtcharts-everywhere-src-$env:QT_VER/src/charts"
+          foreach ($name in "glwidget_p.h", "glwidget.cpp", "chartpresenter_p.h", "chartpresenter.cpp", "qabstractseries.h") {
+            $p = Join-Path $chartsDir $name
+            $raw = [IO.File]::ReadAllText($p)
+            $patched = [regex]::Replace($raw, '\bGLWidget\b', 'QtChartsGLWidget')
+            $patched = $patched.Replace('GLWIDGET_P_H', 'QTCHARTS_GLWIDGET_P_H')
+            if ($patched -eq $raw) { throw "Expected GLWidget occurrence in $p" }
+            [IO.File]::WriteAllText($p, $patched)
+          }
+
+          Write-Host "=== Building qtbase ==="
+          New-Item -ItemType Directory -Force -Path build-qtbase | Out-Null
+          Set-Location build-qtbase
+          & cmd.exe /c "..\qtbase-everywhere-src-$env:QT_VER\configure.bat -prefix C:/dsistudio-sdk/qt6 -release -static -static-runtime -opensource -confirm-license -nomake examples -nomake tests -no-dbus -no-icu -no-zstd -no-sql-sqlite -no-feature-sql -no-feature-printsupport -no-feature-testlib -no-feature-concurrent -qt-pcre -qt-harfbuzz -qt-libpng -qt-libjpeg -qt-freetype -schannel -opengl desktop -- -DZLIB_USE_STATIC_LIBS=ON -DZLIB_INCLUDE_DIR=C:/dsistudio-sdk/deps/include -DZLIB_LIBRARY=C:/dsistudio-sdk/deps/lib/zlib.lib"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build . --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location $WORK
+          Remove-Item -Recurse -Force build-qtbase, "qtbase-everywhere-src-$env:QT_VER"
+
+          foreach ($mod in "qtsvg", "qtimageformats", "qtcharts") {
+            Write-Host "=== Building $mod ==="
+            & "$QT_PREFIX/bin/qt-cmake.bat" -GNinja `
+              -DCMAKE_BUILD_TYPE=Release `
+              -S "${mod}-everywhere-src-$env:QT_VER" `
+              -B "build-$mod"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --build "build-$mod" --parallel
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cmake --install "build-$mod"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Remove-Item -Recurse -Force "build-$mod", "${mod}-everywhere-src-$env:QT_VER"
+          }
+
+          $symOut = & dumpbin /symbols "$QT_PREFIX/lib/Qt6Charts.lib"
+          if ($symOut -match '\?GLWidget@@' -or $symOut -match 'VGLWidget@@') {
+            throw "Unrenamed GLWidget symbol found in Qt6Charts.lib"
+          }
+          if (-not ($symOut -match 'QtChartsGLWidget')) {
+            throw "QtChartsGLWidget symbol not found in Qt6Charts.lib"
+          }
+
+          Set-Location $env:GITHUB_WORKSPACE
+          & 7z a -t7z -mx=7 sdk-windows-x64.7z C:\dsistudio-sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item sdk-windows-x64.7z
+
+      - name: Upload Windows SDK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: sdk-windows-x64
+          path: sdk-windows-x64.7z
+
+  release:
+    needs: [sdk-macos, sdk-linux, sdk-windows]
+    if: |
+      always() &&
+      (needs.sdk-macos.result == 'success' || needs.sdk-macos.result == 'skipped') &&
+      (needs.sdk-linux.result == 'success' || needs.sdk-linux.result == 'skipped') &&
+      (needs.sdk-windows.result == 'success' || needs.sdk-windows.result == 'skipped') &&
+      (needs.sdk-macos.result == 'success' || needs.sdk-linux.result == 'success' || needs.sdk-windows.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download built SDK archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: sdk-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish rolling dsistudio-sdk release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: dsistudio-sdk
+        run: |
+          set -euo pipefail
+          ls -lh dist/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"
+
+          TITLE="DSI-Studio Static SDK (Qt ${QT_VER} / HDF5 ${HDF5_VER} / MATIO ${MATIO_VER})"
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat <<EOF > release-notes.md
+          Prebuilt static dependency SDK for cross-platform DSI-Studio & TinyFSL builds.
+
+          | Component | Version | Notes |
+          | :--- | :--- | :--- |
+          | Qt6 | \`${QT_VER}\` | Static \`qtbase\` + \`qtsvg\` + \`qtimageformats\` + \`qtcharts\` (\`GLWidget\` renamed to \`QtChartsGLWidget\`); native TLS (\`SecureTransport\` / \`-openssl-runtime\` / \`Schannel\`) |
+          | zlib | \`${ZLIB_VER}\` | Static |
+          | libaec (SZIP) | \`${LIBAEC_VER}\` | Static (\`libszip.a\` / \`libszip.lib\`) |
+          | HDF5 | \`${HDF5_VER}\` | Static C library with deflate + szip |
+          | MATIO | \`${MATIO_VER}\` | Static, \`MAT_FT_MAT73\` default |
+          | OpenBLAS | \`${OPENBLAS_VER}\` | Static pure-C + f2c LAPACK, \`DYNAMIC_ARCH=ON\` (Linux & Windows) |
+
+          - Workflow: [Run #${GITHUB_RUN_NUMBER}](${RUN_URL})
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TITLE" --notes-file release-notes.md
+          fi

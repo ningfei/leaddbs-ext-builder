@@ -1,0 +1,153 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ningfei Li <ningfei.li@gmail.com>
+Date: Sat, 5 Dec 2026 23:05:55 +0800
+Subject: [PATCH 3/4] Support platform-suffixed TinyFSL plugins, eddy fallback,
+ and zero resample no-op
+
+
+diff --git a/libs/dsi/image_model.cpp b/libs/dsi/image_model.cpp
+index 8bd9ad7bd729d3f8468c6a2b42628328352330a8..88d3410f3446e9af8e5a87710ab5a56e6aa48f8a 100644
+--- a/libs/dsi/image_model.cpp
++++ b/libs/dsi/image_model.cpp
+@@ -1297,7 +1297,9 @@ bool src_data::command(std::vector<std::string> cmds)
+     if(cmd == "resample")
+     {
+         float reso = std::stof(param);
+-        if(reso <= 0.0f)
++        if(reso == 0.0f)
++            return true;
++        if(reso < 0.0f)
+             return error_msg = "resample resolution must be positive",false;
+         resample(tipl::vector<3>(reso,reso,reso));
+         return log_step();
+@@ -1528,6 +1530,8 @@ void src_data::rotate(const tipl::shape<3>& new_geo,
+ }
+ void src_data::resample(const tipl::vector<3>& new_vs)
+ {
++    if(new_vs[0] <= 0.0f || new_vs[1] <= 0.0f || new_vs[2] <= 0.0f)
++        return;
+     if(voxel.vs == new_vs)
+         return;
+     tipl::shape<3> new_geo(uint32_t(std::ceil(float(voxel.dim.width())*voxel.vs[0]/new_vs[0])),
+@@ -2167,6 +2171,17 @@ bool src_data::run_plugin(std::string exec_name,
+                           std::function<bool(void)> check)
+ {
+     std::filesystem::path plugin_dir = tipl::qt::to_path(QCoreApplication::applicationDirPath())/"plugin";
++    #if defined(_WIN32)
++    constexpr const char* plugin_ext = ".exe";
++    #elif defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__))
++    constexpr const char* plugin_ext = ".maca64";
++    #elif defined(__APPLE__) && defined(__x86_64__)
++    constexpr const char* plugin_ext = ".maci64";
++    #elif defined(__linux__) && defined(__x86_64__)
++    constexpr const char* plugin_ext = ".glnxa64";
++    #else
++    constexpr const char* plugin_ext = "";
++    #endif
+     #ifndef _WIN32
+     std::filesystem::path fsl_path;
+     #endif
+@@ -2177,10 +2192,23 @@ bool src_data::run_plugin(std::string exec_name,
+     else
+     {
+         #ifdef _WIN32
+-        exec_list.push_back(plugin_dir/(exec_name + ".exe"));
+-        if(!std::filesystem::exists(exec_list.back()))
+-            return error_msg = "cannot find plugin: " + exec_list.back().u8string(),false;
++        if(exec_name == "eddy" || exec_name == "eddy_cuda")
++        {
++            if(has_cuda && std::filesystem::exists(plugin_dir/"eddy_cuda.exe"))
++                exec_list.push_back(plugin_dir/"eddy_cuda.exe");
++            if(std::filesystem::exists(plugin_dir/"eddy.exe"))
++                exec_list.push_back(plugin_dir/"eddy.exe");
++            if(exec_list.empty())
++                return error_msg = "cannot find plugin: " + (plugin_dir/(exec_name + ".exe")).u8string(),false;
++        }
++        else
++        {
++            exec_list.push_back(plugin_dir/(exec_name + ".exe"));
++            if(!std::filesystem::exists(exec_list.back()))
++                return error_msg = "cannot find plugin: " + exec_list.back().u8string(),false;
++        }
+         #else
++        bool use_builtin = false;
+         auto fsl = qEnvironmentVariable("FSLDIR");
+         auto fsl_name = (exec_name == "eddy" || exec_name == "eddy_cuda") ? "eddy_cpu" : exec_name;
+         if(!fsl.isEmpty() && std::filesystem::exists(tipl::qt::to_path(fsl)/"bin"/fsl_name))
+@@ -2194,8 +2222,18 @@ bool src_data::run_plugin(std::string exec_name,
+             auto found = QStandardPaths::findExecutable(QString::fromStdString(fsl_name));
+             if(!found.isEmpty())
+                 fsl_path = tipl::qt::to_path(QFileInfo(found).absolutePath());
+-            else if(std::filesystem::exists(plugin_dir/exec_name))
+-                fsl_path = plugin_dir;
++            else
++            {
++                auto base_name = (exec_name == "eddy_cuda") ? std::string("eddy") : exec_name;
++                if(std::filesystem::exists(plugin_dir/(exec_name + plugin_ext)) ||
++                   std::filesystem::exists(plugin_dir/(base_name + plugin_ext)) ||
++                   std::filesystem::exists(plugin_dir/exec_name) ||
++                   std::filesystem::exists(plugin_dir/base_name))
++                {
++                    fsl_path = plugin_dir;
++                    use_builtin = true;
++                }
++            }
+         }
+ 
+         if(fsl_path.empty())
+@@ -2203,22 +2241,42 @@ bool src_data::run_plugin(std::string exec_name,
+ 
+         if(!fsl_path.empty() && (exec_name == "eddy" || exec_name == "eddy_cuda"))
+         {
+-            // eddy_cuda, versioned eddy_cudaX.Y from newest to oldest, then eddy_openmp, eddy_cpu, and eddy
+-            if(has_cuda)
++            if(use_builtin)
++            {
++                if(has_cuda)
++                {
++                    for(const auto& cand : {std::string("eddy_cuda") + plugin_ext, std::string("eddy_cuda")})
++                        if(std::filesystem::exists(fsl_path/cand))
++                            exec_list.push_back(fsl_path/cand);
++                }
++                for(const auto& cand : {std::string("eddy_openmp") + plugin_ext, std::string("eddy_cpu") + plugin_ext, std::string("eddy") + plugin_ext,
++                                        std::string("eddy_openmp"), std::string("eddy_cpu"), std::string("eddy")})
++                    if(std::filesystem::exists(fsl_path/cand))
++                        exec_list.push_back(fsl_path/cand);
++                if(exec_list.empty())
++                    exec_list.push_back(fsl_path/(std::string("eddy") + plugin_ext));
++            }
++            else
+             {
+-                if(std::filesystem::exists(fsl_path/"eddy_cuda"))
+-                    exec_list.push_back(fsl_path/"eddy_cuda");
+-                auto names = QDir(tipl::qt::to_qstring(fsl_path)).entryList({"eddy_cuda*"},QDir::Files | QDir::Executable);
+-                std::sort(names.begin(),names.end(),[](const QString& a,const QString& b){return a.mid(9).toFloat() > b.mid(9).toFloat();});
+-                for(const auto& name : names)
+-                    if(QRegularExpression(R"(^eddy_cuda[0-9]+(\.[0-9]+)?$)").match(name).hasMatch())
+-                        exec_list.push_back(fsl_path/tipl::qt::to_path(name));
++                // eddy_cuda, versioned eddy_cudaX.Y from newest to oldest, then eddy_openmp, eddy_cpu, and eddy
++                if(has_cuda)
++                {
++                    if(std::filesystem::exists(fsl_path/"eddy_cuda"))
++                        exec_list.push_back(fsl_path/"eddy_cuda");
++                    auto names = QDir(tipl::qt::to_qstring(fsl_path)).entryList({"eddy_cuda*"},QDir::Files | QDir::Executable);
++                    std::sort(names.begin(),names.end(),[](const QString& a,const QString& b){return a.mid(9).toFloat() > b.mid(9).toFloat();});
++                    for(const auto& name : names)
++                        if(QRegularExpression(R"(^eddy_cuda[0-9]+(\.[0-9]+)?$)").match(name).hasMatch())
++                            exec_list.push_back(fsl_path/tipl::qt::to_path(name));
++                }
++                for(auto each : {"eddy_openmp","eddy_cpu"})
++                    if(std::filesystem::exists(fsl_path/each))
++                        exec_list.push_back(fsl_path/each);
++                exec_list.push_back(fsl_path/"eddy");
+             }
+-            for(auto each : {"eddy_openmp","eddy_cpu"})
+-                if(std::filesystem::exists(fsl_path/each))
+-                    exec_list.push_back(fsl_path/each);
+-            exec_list.push_back(fsl_path/"eddy");
+         }
++        else if(use_builtin && std::filesystem::exists(fsl_path/(exec_name + plugin_ext)))
++            exec_list.push_back(fsl_path/(exec_name + plugin_ext));
+         else
+             exec_list.push_back(fsl_path/exec_name);
+         #endif

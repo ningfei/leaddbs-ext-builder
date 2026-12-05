@@ -1,0 +1,487 @@
+name: Build DSI-Studio
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Upstream frankyeh/DSI-Studio branch, tag, or commit"
+        required: false
+        default: "master"
+        type: string
+      tipl_ref:
+        description: "Upstream frankyeh/TIPL branch, tag, or commit"
+        required: false
+        default: "master"
+        type: string
+      enable_cuda:
+        description: "Enable static CUDA 12.6 GPU support on Linux x64 and Windows x64"
+        required: false
+        default: false
+        type: boolean
+      bundle_tinyfsl:
+        description: "Bundle TinyFSL release (tinyfsl.zip) into plugin/"
+        required: false
+        default: false
+        type: boolean
+      bundle_data:
+        description: "Bundle DSI-Studio data release (atlas, tract, unet, ai)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    outputs:
+      dsi_sha: ${{ steps.check.outputs.dsi_sha }}
+      dsi_short: ${{ steps.check.outputs.dsi_short }}
+      tipl_sha: ${{ steps.check.outputs.tipl_sha }}
+      tipl_short: ${{ steps.check.outputs.tipl_short }}
+    steps:
+      - name: Checkout builder scripts & patches
+        uses: actions/checkout@v7
+
+      - name: Verify prerequisite releases, resolve commits & preflight 3-way patches
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DSI_REF: ${{ inputs.ref || 'master' }}
+          TIPL_REF: ${{ inputs.tipl_ref || 'master' }}
+          BUNDLE_TINYFSL: ${{ inputs.bundle_tinyfsl }}
+          BUNDLE_DATA: ${{ inputs.bundle_data }}
+        run: |
+          set -euo pipefail
+          gh release view dsistudio-sdk >/dev/null 2>&1 || {
+            echo "ERROR: Prerequisite release 'dsistudio-sdk' does not exist! Run 'Build DSI-Studio Static SDK' first." >&2
+            exit 1
+          }
+          if [ "$BUNDLE_TINYFSL" = "true" ]; then
+            gh release view tinyfsl >/dev/null 2>&1 || {
+              echo "ERROR: bundle_tinyfsl=true but release 'tinyfsl' does not exist! Run 'Build TinyFSL' first." >&2
+              exit 1
+            }
+          fi
+          if [ "$BUNDLE_DATA" = "true" ]; then
+            gh release view dsistudio-data >/dev/null 2>&1 || {
+              echo "ERROR: bundle_data=true but release 'dsistudio-data' does not exist! Run 'Package DSI-Studio Data' first." >&2
+              exit 1
+            }
+          fi
+
+          DSHA="$(gh api "repos/frankyeh/DSI-Studio/commits/${DSI_REF}" --jq '.sha')"
+          TSHA="$(gh api "repos/frankyeh/TIPL/commits/${TIPL_REF}" --jq '.sha')"
+          echo "dsi_sha=${DSHA}" >> "$GITHUB_OUTPUT"
+          echo "dsi_short=${DSHA:0:7}" >> "$GITHUB_OUTPUT"
+          echo "tipl_sha=${TSHA}" >> "$GITHUB_OUTPUT"
+          echo "tipl_short=${TSHA:0:7}" >> "$GITHUB_OUTPUT"
+
+          echo "=== Preflight testing 3-way patch application ==="
+          git clone --filter=blob:none --no-checkout https://github.com/frankyeh/TIPL.git "$RUNNER_TEMP/tipl-check"
+          git -C "$RUNNER_TEMP/tipl-check" checkout -q "$TSHA"
+          bash scripts/apply-patches.sh --target tipl --dir "$RUNNER_TEMP/tipl-check"
+
+          git clone --filter=blob:none --no-checkout https://github.com/frankyeh/DSI-Studio.git "$RUNNER_TEMP/dsi-check"
+          git -C "$RUNNER_TEMP/dsi-check" checkout -q "$DSHA"
+          bash scripts/apply-patches.sh --target dsistudio --dir "$RUNNER_TEMP/dsi-check"
+
+  build-macos:
+    needs: preflight
+    runs-on: macos-15
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - name: Checkout builder scripts & patches
+        uses: actions/checkout@v7
+
+      - name: Checkout frankyeh/DSI-Studio
+        uses: actions/checkout@v7
+        with:
+          repository: frankyeh/DSI-Studio
+          ref: ${{ needs.preflight.outputs.dsi_sha }}
+          fetch-depth: 0
+          filter: blob:none
+          path: src
+
+      - name: Checkout frankyeh/TIPL
+        uses: actions/checkout@v7
+        with:
+          repository: frankyeh/TIPL
+          ref: ${{ needs.preflight.outputs.tipl_sha }}
+          fetch-depth: 0
+          filter: blob:none
+          path: src/TIPL
+
+      - name: Apply TIPL & DSI-Studio patches
+        run: |
+          bash scripts/apply-patches.sh --target tipl --dir src/TIPL
+          bash scripts/apply-patches.sh --target dsistudio --dir src
+
+      - name: Install tools and extract macOS SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for pkg in ninja zstd; do
+            command -v "$pkg" >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install "$pkg"
+          done
+          gh release download dsistudio-sdk -p sdk-macos-universal.tar.zst -D "$RUNNER_TEMP" --clobber
+          rm -rf /tmp/dsistudio-sdk
+          zstd -dc "$RUNNER_TEMP/sdk-macos-universal.tar.zst" | tar -C /tmp -xf -
+
+      - name: Build Universal2 dsi_studio and verify static deps
+        id: build
+        run: |
+          set -euo pipefail
+          SDK="/tmp/dsistudio-sdk"
+          DEPS="$SDK/deps"
+          QT_PREFIX="$SDK/qt6"
+
+          cmake -GNinja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
+            -DENABLE_CUDA=OFF \
+            -DMATIO_INCLUDE_DIR="$DEPS/include" \
+            -DMATIO_LIBRARY="$DEPS/lib/libmatio.a" \
+            -DHDF5_LIBRARY="$DEPS/lib/libhdf5.a" \
+            -DSZIP_LIBRARY="$DEPS/lib/libszip.a" \
+            -DZLIB_INCLUDE_DIR="$DEPS/include" \
+            -DZLIB_LIBRARY="$DEPS/lib/libz.a" \
+            -S src -B build
+          cmake --build build --parallel
+
+          mkdir -p dist
+          cp build/dsi_studio.app/Contents/MacOS/dsi_studio dist/dsi_studio
+          strip -Sx dist/dsi_studio
+          lipo dist/dsi_studio -extract x86_64 -output dist/dsi_studio.maci64
+          lipo dist/dsi_studio -extract arm64  -output dist/dsi_studio.maca64
+          rm dist/dsi_studio
+
+          bash scripts/check-macos-deps.sh dist/dsi_studio.maca64 arm64 11.0
+          bash scripts/check-macos-deps.sh dist/dsi_studio.maci64 x86_64 11.0
+
+          VER_LINE="$(./dist/dsi_studio.maca64 --version | head -n 1)"
+          echo "Version output: $VER_LINE"
+          echo "version=${VER_LINE}" >> "$GITHUB_OUTPUT"
+
+          cp -r src/other/* dist/
+
+      - name: Upload macOS binaries & common files
+        uses: actions/upload-artifact@v7
+        with:
+          name: dsistudio-macos
+          path: dist/
+
+  build-linux:
+    needs: preflight
+    runs-on: ubuntu-latest
+    container:
+      image: quay.io/pypa/manylinux_2_28_x86_64
+    steps:
+      - name: Checkout builder scripts & patches
+        uses: actions/checkout@v7
+
+      - name: Checkout frankyeh/DSI-Studio
+        uses: actions/checkout@v7
+        with:
+          repository: frankyeh/DSI-Studio
+          ref: ${{ needs.preflight.outputs.dsi_sha }}
+          fetch-depth: 0
+          filter: blob:none
+          path: src
+
+      - name: Checkout frankyeh/TIPL
+        uses: actions/checkout@v7
+        with:
+          repository: frankyeh/TIPL
+          ref: ${{ needs.preflight.outputs.tipl_sha }}
+          fetch-depth: 0
+          filter: blob:none
+          path: src/TIPL
+
+      - name: Apply TIPL & DSI-Studio patches
+        run: |
+          bash scripts/apply-patches.sh --target tipl --dir src/TIPL
+          bash scripts/apply-patches.sh --target dsistudio --dir src
+
+      - name: Install system packages, SDK, and optional CUDA 12.6
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENABLE_CUDA: ${{ inputs.enable_cuda }}
+        run: |
+          set -euo pipefail
+          yum install -y \
+            python3 ninja-build zstd curl tar binutils file yum-utils \
+            mesa-libGL-devel mesa-libGLU-devel mesa-libEGL-devel \
+            libX11-devel libXext-devel libXrender-devel libXi-devel \
+            libXcursor-devel libXfixes-devel libXrandr-devel libSM-devel libICE-devel \
+            libxkbcommon-devel libxkbcommon-x11-devel \
+            libxcb-devel xcb-util-devel xcb-util-image-devel \
+            xcb-util-keysyms-devel xcb-util-renderutil-devel xcb-util-wm-devel \
+            fontconfig-devel freetype-devel
+
+          if [ "$ENABLE_CUDA" = "true" ]; then
+            yum-config-manager --add-repo https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/cuda-rhel8.repo
+            yum install -y cuda-nvcc-12-6 cuda-cudart-devel-12-6 cuda-cccl-12-6
+          fi
+
+          CURL_URL="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/dsistudio-sdk" \
+            | python3 -c "import sys,json; d=json.load(sys.stdin); print(next(a['url'] for a in d['assets'] if a['name']=='sdk-linux-x64.tar.zst'))")"
+          curl -fsSL --retry 5 -L -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+            "$CURL_URL" -o /tmp/sdk-linux-x64.tar.zst
+          rm -rf /tmp/dsistudio-sdk
+          zstd -dc /tmp/sdk-linux-x64.tar.zst | tar -C /tmp -xf -
+          rm -f /tmp/sdk-linux-x64.tar.zst
+
+      - name: Build Linux x64 dsi_studio.glnxa64 and verify deps
+        env:
+          ENABLE_CUDA: ${{ inputs.enable_cuda }}
+        run: |
+          set -euo pipefail
+          SDK="/tmp/dsistudio-sdk"
+          DEPS="$SDK/deps"
+          QT_PREFIX="$SDK/qt6"
+
+          CUDA_ARGS=(-DENABLE_CUDA=OFF)
+          if [ "$ENABLE_CUDA" = "true" ]; then
+            export PATH="/usr/local/cuda-12.6/bin:$PATH"
+            nvcc --version
+            CUDA_ARGS=(-DENABLE_CUDA=ON -DCUDAToolkit_ROOT="/usr/local/cuda-12.6")
+          fi
+
+          cmake -GNinja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
+            "${CUDA_ARGS[@]}" \
+            -DMATIO_INCLUDE_DIR="$DEPS/include" \
+            -DMATIO_LIBRARY="$DEPS/lib/libmatio.a" \
+            -DHDF5_LIBRARY="$DEPS/lib/libhdf5.a" \
+            -DSZIP_LIBRARY="$DEPS/lib/libszip.a" \
+            -DZLIB_INCLUDE_DIR="$DEPS/include" \
+            -DZLIB_LIBRARY="$DEPS/lib/libz.a" \
+            -S src -B build
+          cmake --build build --parallel
+
+          mkdir -p dist
+          cp build/dsi_studio dist/dsi_studio.glnxa64
+          strip -sx dist/dsi_studio.glnxa64
+
+          bash scripts/check-linux-deps.sh dist/dsi_studio.glnxa64 2.28 --allow-gui
+          if readelf -d dist/dsi_studio.glnxa64 | grep -Eq 'lib(cudart|cublas|cufft|curand|cusolver|cusparse|nvrtc|Qt6|hdf5|matio)[^ ]*\.so'; then
+            echo "ERROR: Unexpected dynamic dependency found in dsi_studio.glnxa64!" >&2
+            exit 1
+          fi
+          ./dist/dsi_studio.glnxa64 --version
+
+      - name: Upload Linux binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: dsistudio-linux
+          path: dist/dsi_studio.glnxa64
+
+  build-windows:
+    needs: preflight
+    runs-on: windows-latest
+    steps:
+      - name: Checkout builder scripts & patches
+        uses: actions/checkout@v7
+
+      - name: Checkout frankyeh/DSI-Studio
+        uses: actions/checkout@v7
+        with:
+          repository: frankyeh/DSI-Studio
+          ref: ${{ needs.preflight.outputs.dsi_sha }}
+          fetch-depth: 0
+          filter: blob:none
+          path: src
+
+      - name: Checkout frankyeh/TIPL
+        uses: actions/checkout@v7
+        with:
+          repository: frankyeh/TIPL
+          ref: ${{ needs.preflight.outputs.tipl_sha }}
+          fetch-depth: 0
+          filter: blob:none
+          path: src/TIPL
+
+      - name: Apply TIPL & DSI-Studio patches
+        shell: bash
+        run: |
+          bash scripts/apply-patches.sh --target tipl --dir src/TIPL
+          bash scripts/apply-patches.sh --target dsistudio --dir src
+
+      - name: Extract Windows SDK and optional CUDA 12.6
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENABLE_CUDA: ${{ inputs.enable_cuda }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          gh release download dsistudio-sdk -p sdk-windows-x64.7z -D $env:RUNNER_TEMP --clobber
+          Remove-Item -Recurse -Force C:\dsistudio-sdk -ErrorAction SilentlyContinue
+          & 7z x "$env:RUNNER_TEMP\sdk-windows-x64.7z" -oC:\ -y | Out-Null
+
+          if ($env:ENABLE_CUDA -eq "true") {
+            Write-Host "=== Installing CUDA 12.6.3 subpackages ==="
+            curl.exe -fsSL --retry 5 "https://developer.download.nvidia.com/compute/cuda/12.6.3/network_installers/cuda_12.6.3_windows_network.exe" -o "$env:RUNNER_TEMP\cuda_setup.exe"
+            $proc = Start-Process -FilePath "$env:RUNNER_TEMP\cuda_setup.exe" -ArgumentList "-s -n nvcc_12.6 cudart_12.6 thrust_12.6 nvfatbin_12.6 nvjitlink_12.6" -Wait -PassThru
+            if ($proc.ExitCode -ne 0) { throw "CUDA installer failed with code $($proc.ExitCode)" }
+          }
+
+      - name: Build Windows x64 dsi_studio.exe (/MT) and verify deps
+        shell: pwsh
+        env:
+          ENABLE_CUDA: ${{ inputs.enable_cuda }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vsPath\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vsPath -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+
+          $SDK = "C:/dsistudio-sdk"
+          $DEPS = "$SDK/deps"
+          $QT_PREFIX = "$SDK/qt6"
+
+          $cudaArgs = @("-DENABLE_CUDA=OFF")
+          if ($env:ENABLE_CUDA -eq "true") {
+            $cudaRoot = "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6"
+            $env:PATH = "$cudaRoot\bin;$env:PATH"
+            & nvcc --version
+            $cudaArgs = @("-DENABLE_CUDA=ON", "-DCUDAToolkit_ROOT=$cudaRoot")
+          }
+
+          cmake -GNinja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_C_COMPILER=cl `
+            -DCMAKE_CXX_COMPILER=cl `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DCMAKE_PREFIX_PATH="$QT_PREFIX" `
+            @cudaArgs `
+            -DMATIO_INCLUDE_DIR="$DEPS/include" `
+            -DMATIO_LIBRARY="$DEPS/lib/libmatio.lib" `
+            -DHDF5_LIBRARY="$DEPS/lib/libhdf5.lib" `
+            -DSZIP_LIBRARY="$DEPS/lib/libszip.lib" `
+            -DZLIB_INCLUDE_DIR="$DEPS/include" `
+            -DZLIB_LIBRARY="$DEPS/lib/zlib.lib" `
+            -S src -B build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item build/dsi_studio.exe dist/dsi_studio.exe -Force
+          & pwsh -File scripts/check-windows-deps.ps1 -Binary dist/dsi_studio.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $verOut = (& .\dist\dsi_studio.exe --version 2>&1) -join "`n"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "Version output: $verOut"
+
+      - name: Upload Windows binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: dsistudio-windows
+          path: dist/dsi_studio.exe
+
+  release:
+    needs: [preflight, build-macos, build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download all platform binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: dsistudio-*
+          path: pack
+          merge-multiple: true
+
+      - name: Assemble optional bundles and package dsistudio.zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE_TINYFSL: ${{ inputs.bundle_tinyfsl }}
+          BUNDLE_DATA: ${{ inputs.bundle_data }}
+        run: |
+          set -euo pipefail
+          for ext in glnxa64 maca64 maci64 exe; do
+            if [ ! -f "pack/dsi_studio.${ext}" ]; then
+              echo "ERROR: Missing pack/dsi_studio.${ext}" >&2
+              exit 1
+            fi
+          done
+          chmod 755 pack/dsi_studio.glnxa64 pack/dsi_studio.maca64 pack/dsi_studio.maci64
+
+          if [ "$BUNDLE_TINYFSL" = "true" ]; then
+            echo "=== Bundling TinyFSL into pack/plugin/ ==="
+            gh release download tinyfsl -p tinyfsl.zip -D "$RUNNER_TEMP" --clobber
+            mkdir -p pack/plugin
+            unzip -q -o "$RUNNER_TEMP/tinyfsl.zip" -d pack/plugin
+            chmod 755 pack/plugin/*.glnxa64 pack/plugin/*.maca64 pack/plugin/*.maci64 2>/dev/null || true
+          fi
+
+          if [ "$BUNDLE_DATA" = "true" ]; then
+            echo "=== Bundling DSI-Studio Data (atlas, tract, unet, ai) ==="
+            gh release download dsistudio-data -p dsistudio-data.zip -D "$RUNNER_TEMP" --clobber
+            unzip -q -o "$RUNNER_TEMP/dsistudio-data.zip" -d pack
+          fi
+
+          ls -lh pack/
+          (cd pack && zip -1 -r -q ../dsistudio.zip .)
+          ls -lh dsistudio.zip
+
+      - name: Publish rolling dsistudio release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: dsistudio
+          DSI_SHA: ${{ needs.preflight.outputs.dsi_sha }}
+          DSI_SHORT: ${{ needs.preflight.outputs.dsi_short }}
+          TIPL_SHA: ${{ needs.preflight.outputs.tipl_sha }}
+          TIPL_SHORT: ${{ needs.preflight.outputs.tipl_short }}
+          ENABLE_CUDA: ${{ inputs.enable_cuda }}
+          BUNDLE_TINYFSL: ${{ inputs.bundle_tinyfsl }}
+          BUNDLE_DATA: ${{ inputs.bundle_data }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"
+
+          CUDA_STATUS="No (CPU only)"
+          [ "$ENABLE_CUDA" = "true" ] && CUDA_STATUS="Yes (Static CUDA 12.6 on Linux/Windows)"
+
+          PLUGIN_STATUS="No (standalone binaries; download \`tinyfsl.zip\` separately if needed)"
+          [ "$BUNDLE_TINYFSL" = "true" ] && PLUGIN_STATUS="Yes (\`plugin/\` bundled from \`tinyfsl\` release)"
+
+          DATA_STATUS="No (download \`dsistudio-data.zip\` separately if needed)"
+          [ "$BUNDLE_DATA" = "true" ] && DATA_STATUS="Yes (\`atlas/\`, \`tract/\`, \`unet/\`, \`ai/\` bundled from \`dsistudio-data\` release)"
+
+          TITLE="DSI-Studio (${DSI_SHORT})"
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat <<EOF > release-notes.md
+          Static cross-platform DSI-Studio binaries (\`dsi_studio.{maca64,maci64,glnxa64,exe}\`).
+
+          | Option / Source | Status / Version |
+          | :--- | :--- |
+          | Upstream DSI-Studio + Patches | [frankyeh/DSI-Studio@${DSI_SHORT}](https://github.com/frankyeh/DSI-Studio/commit/${DSI_SHA}) (\`patches/dsistudio/\`) |
+          | Upstream TIPL + Patch | [frankyeh/TIPL@${TIPL_SHORT}](https://github.com/frankyeh/TIPL/commit/${TIPL_SHA}) (\`patches/tipl/\`) |
+          | CUDA Support (\`enable_cuda\`) | ${CUDA_STATUS} |
+          | Bundled TinyFSL (\`bundle_tinyfsl\`) | ${PLUGIN_STATUS} |
+          | Bundled Data (\`bundle_data\`) | ${DATA_STATUS} |
+          | Workflow | [Run #${GITHUB_RUN_NUMBER}](${RUN_URL}) |
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md
+            gh release upload "$TAG" dsistudio.zip --clobber
+          else
+            gh release create "$TAG" dsistudio.zip --title "$TITLE" --notes-file release-notes.md
+          fi

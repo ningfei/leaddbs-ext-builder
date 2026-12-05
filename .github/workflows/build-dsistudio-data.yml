@@ -1,0 +1,116 @@
+name: Package DSI-Studio Data
+
+on:
+  workflow_dispatch:
+    inputs:
+      atlas_ref:
+        description: "data-others/atlas branch, tag, or commit"
+        required: false
+        default: "main"
+        type: string
+      tract_ref:
+        description: "data-others/tract branch, tag, or commit"
+        required: false
+        default: "main"
+        type: string
+      unet_ref:
+        description: "data-others/unet branch, tag, or commit"
+        required: false
+        default: "main"
+        type: string
+      ai_ref:
+        description: "frankyeh/DSI-Studio-AI branch, tag, or commit"
+        required: false
+        default: "main"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  package-data:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Fetch data repositories and package dsistudio-data.zip
+        id: pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATLAS_REF: ${{ inputs.atlas_ref || 'main' }}
+          TRACT_REF: ${{ inputs.tract_ref || 'main' }}
+          UNET_REF: ${{ inputs.unet_ref || 'main' }}
+          AI_REF: ${{ inputs.ai_ref || 'main' }}
+        run: |
+          set -euo pipefail
+          mkdir -p stage
+
+          resolve_and_clone() {
+            local repo="$1"
+            local ref="$2"
+            local dest="$3"
+            local out_prefix="$4"
+            local sha short
+            sha="$(gh api "repos/${repo}/commits/${ref}" --jq '.sha')"
+            short="${sha:0:7}"
+            echo "Resolved ${repo}@${ref} -> ${sha} (${short})"
+            git init -q "stage/${dest}"
+            git -C "stage/${dest}" remote add origin "https://github.com/${repo}.git"
+            git -C "stage/${dest}" fetch -q --depth 1 origin "$sha"
+            git -C "stage/${dest}" checkout -q FETCH_HEAD
+            rm -rf "stage/${dest}/.git" "stage/${dest}/.github"
+            echo "${out_prefix}_sha=${sha}" >> "$GITHUB_OUTPUT"
+            echo "${out_prefix}_short=${short}" >> "$GITHUB_OUTPUT"
+          }
+
+          resolve_and_clone "data-others/atlas"      "$ATLAS_REF" "atlas" "atlas"
+          resolve_and_clone "data-others/tract"      "$TRACT_REF" "tract" "tract"
+          resolve_and_clone "data-others/unet"       "$UNET_REF"  "unet"  "unet"
+          resolve_and_clone "frankyeh/DSI-Studio-AI" "$AI_REF"    "ai"    "ai"
+
+          du -sh stage/*
+          (cd stage && zip -1 -r -q ../dsistudio-data.zip atlas tract unet ai)
+          ls -lh dsistudio-data.zip
+
+      - name: Publish rolling dsistudio-data release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: dsistudio-data
+          ATLAS_SHA: ${{ steps.pack.outputs.atlas_sha }}
+          ATLAS_SHORT: ${{ steps.pack.outputs.atlas_short }}
+          TRACT_SHA: ${{ steps.pack.outputs.tract_sha }}
+          TRACT_SHORT: ${{ steps.pack.outputs.tract_short }}
+          UNET_SHA: ${{ steps.pack.outputs.unet_sha }}
+          UNET_SHORT: ${{ steps.pack.outputs.unet_short }}
+          AI_SHA: ${{ steps.pack.outputs.ai_sha }}
+          AI_SHORT: ${{ steps.pack.outputs.ai_short }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"
+
+          DATE_STR="$(date -u '+%Y-%m-%d')"
+          TITLE="DSI-Studio Data (${DATE_STR})"
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          cat <<EOF > release-notes.md
+          Data bundle (\`atlas/\`, \`tract/\`, \`unet/\`, \`ai/\`) matching the latest DSI-Studio "Sun" directory layout.
+
+          | Directory | Upstream Repository | Commit |
+          | :--- | :--- | :--- |
+          | \`atlas/\` | \`data-others/atlas\` | [${ATLAS_SHORT}](https://github.com/data-others/atlas/commit/${ATLAS_SHA}) |
+          | \`tract/\` | \`data-others/tract\` | [${TRACT_SHORT}](https://github.com/data-others/tract/commit/${TRACT_SHA}) |
+          | \`unet/\` | \`data-others/unet\` | [${UNET_SHORT}](https://github.com/data-others/unet/commit/${UNET_SHA}) |
+          | \`ai/\` | \`frankyeh/DSI-Studio-AI\` | [${AI_SHORT}](https://github.com/frankyeh/DSI-Studio-AI/commit/${AI_SHA}) |
+
+          - Workflow: [Run #${GITHUB_RUN_NUMBER}](${RUN_URL})
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md
+            gh release upload "$TAG" dsistudio-data.zip --clobber
+          else
+            gh release create "$TAG" dsistudio-data.zip --title "$TITLE" --notes-file release-notes.md
+          fi

@@ -46,7 +46,16 @@ $forbiddenPatterns = @(
     '^API-MS-WIN-CRT-.*\.dll$',
     '^LIBSTDC\+\+.*\.dll$',
     '^LIBGCC.*\.dll$',
-    '^LIBWINPTHREAD.*\.dll$'
+    '^LIBWINPTHREAD.*\.dll$',
+    '^Qt6.*\.dll$',
+    '^hdf5.*\.dll$',
+    '^matio.*\.dll$',
+    '^libmatio.*\.dll$',
+    '^zlib.*\.dll$',
+    '^szip.*\.dll$',
+    '^aec.*\.dll$',
+    '^openblas.*\.dll$',
+    '^cudart64_.*\.dll$'
 )
 
 $badDlls = @()

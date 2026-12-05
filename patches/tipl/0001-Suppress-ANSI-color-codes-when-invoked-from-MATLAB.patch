@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ningfei Li <ningfei.li@gmail.com>
+Date: Sat, 5 Dec 2026 22:45:05 +0800
+Subject: [PATCH] Suppress ANSI color codes when invoked from MATLAB
+
+
+diff --git a/prog.hpp b/prog.hpp
+index 162b042791e38fff15f681c2f2990b957b483eba..202625f0b3ea91e0fa57f33f6c649fd5af0e2140 100644
+--- a/prog.hpp
++++ b/prog.hpp
+@@ -23,8 +23,76 @@
+ #include "mt.hpp"
+ #include "po.hpp"
+ 
++#ifdef _WIN32
++    #ifndef NOMINMAX
++        #define NOMINMAX
++    #endif
++    #ifndef WIN32_LEAN_AND_MEAN
++        #define WIN32_LEAN_AND_MEAN
++    #endif
++    #include <windows.h>
++    #include <tlhelp32.h>
++#else
++    #include <unistd.h>
++    #include <cstdio>
++#endif
++
+ namespace tipl{
+ 
++inline bool isRunningUnderMatlab() {
++    static const bool in_matlab = []() -> bool {
++#ifdef _WIN32
++        HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
++        if (snapshot == INVALID_HANDLE_VALUE) return false;
++
++        PROCESSENTRY32W pe = {0};
++        pe.dwSize = sizeof(pe);
++        DWORD parentPid = 0;
++        DWORD currentPid = GetCurrentProcessId();
++
++        if (Process32FirstW(snapshot, &pe)) {
++            do {
++                if (pe.th32ProcessID == currentPid) {
++                    parentPid = pe.th32ParentProcessID;
++                    break;
++                }
++            } while (Process32NextW(snapshot, &pe));
++        }
++
++        bool found = false;
++        if (Process32FirstW(snapshot, &pe)) {
++            do {
++                if (pe.th32ProcessID == parentPid) {
++                    std::wstring name(pe.szExeFile);
++                    found = (name.find(L"MATLAB") != std::wstring::npos || name.find(L"matlab") != std::wstring::npos);
++                    break;
++                }
++            } while (Process32NextW(snapshot, &pe));
++        }
++
++        CloseHandle(snapshot);
++        return found;
++#else
++        pid_t parentPid = getppid();
++        char cmd[256];
++        snprintf(cmd, sizeof(cmd), "ps -o comm= -p %d", parentPid);
++
++        FILE* pipe = popen(cmd, "r");
++        if (!pipe) return false;
++
++        char buffer[128];
++        std::string result;
++        if (fgets(buffer, sizeof(buffer), pipe) != nullptr) {
++            result = buffer;
++        }
++        pclose(pipe);
++
++        return (result.find("MATLAB") != std::string::npos || result.find("matlab") != std::string::npos);
++#endif
++    }();
++    return in_matlab;
++}
++
+ struct prog_status{
+     std::chrono::high_resolution_clock::time_point next_update_time,start_time;
+     std::string status,at;
+@@ -257,11 +325,11 @@ private:
+     {
+         auto color = [](const char* c,const std::string& s){return std::string(c) + s + "\033[0m";};
+ 
+-        if(error_code == 1) return color("\033[1;31m","❌" + line);
+-        if(error_code == 2) return color("\033[1;31m","❗" + line);
+-        if(tipl::begins_with(line,"sav")) return color("\033[1;35m","💾" + line);
+-        if(tipl::begins_with(line,"open")) return color("\033[1;35m","📂" + line);
+-        if(head_node) return color("\033[1;34m","📟" + line);
++        if(error_code == 1) return color("\033[1;31m","❌ " + line);
++        if(error_code == 2) return color("\033[1;31m","❗ " + line);
++        if(tipl::begins_with(line,"sav")) return color("\033[1;35m","💾 " + line);
++        if(tipl::begins_with(line,"open")) return color("\033[1;35m","📂 " + line);
++        if(head_node) return color("\033[1;34m","📟 " + line);
+ 
+         if(auto p = line.find('=');p != std::string::npos)
+             return color("\033[0;32m",line.substr(0,p)) + line.substr(p);
+@@ -271,6 +339,15 @@ private:
+ 
+         return line;
+     }
++    static std::string get_plain_line(std::string line,bool head_node,int error_code)
++    {
++        if(error_code == 1) return "❌ " + line;
++        if(error_code == 2) return "❗ " + line;
++        if(tipl::begins_with(line,"sav")) return "● " + line;
++        if(tipl::begins_with(line,"open")) return "▶ " + line;
++        if(head_node) return "📟 " + line;
++        return line;
++    }
+ public:
+     static void print(const std::string& status,bool head_node, bool tail_node,int error_code = 0)
+     {
+@@ -281,7 +358,9 @@ public:
+         {
+             if(line.empty())
+                 continue;
+-            auto new_line = get_color_line(line,head_node,error_code);
++            auto new_line = isRunningUnderMatlab()
++                ? get_plain_line(line,head_node,error_code)
++                : get_color_line(line,head_node,error_code);
+             if(!tipl::is_main_thread())
+             {
+                 std::ostringstream out;
+@@ -369,7 +448,7 @@ public:
+ 
+         status_list.pop_back();
+         --status_count;
+-        print("⏱" + t,false,true);
++        print("⏱ " + t,false,true);
+ 
+         {
+             std::scoped_lock<std::mutex> lock2(msg_mutex);
