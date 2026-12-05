@@ -568,19 +568,21 @@ jobs:
             Copy-Item "$DEPS/lib/matio.lib" "$DEPS/lib/libmatio.lib" -Force
           }
 
-          Write-Host "=== 5/5 Building OpenBLAS $env:OPENBLAS_VER (pure C + f2c LAPACK, DYNAMIC_ARCH) ==="
+          Write-Host "=== 5/5 Building OpenBLAS $env:OPENBLAS_VER (pure C + f2c LAPACK, /MT) ==="
           curl.exe -fsSL --retry 5 "https://github.com/OpenMathLib/OpenBLAS/releases/download/v$env:OPENBLAS_VER/OpenBLAS-$env:OPENBLAS_VER.tar.gz" -o openblas.tar.gz
           tar -xzf openblas.tar.gz
+          $obCm = "$WORK/OpenBLAS-$env:OPENBLAS_VER/CMakeLists.txt"
+          [IO.File]::WriteAllText($obCm, [IO.File]::ReadAllText($obCm).Replace("project(OpenBLAS C ASM)", "project(OpenBLAS C)"))
           cmake @commonCmake `
-            -DBUILD_SHARED_LIBS=OFF `
-            -DBUILD_STATIC_LIBS=ON `
-            -DBUILD_TESTING=OFF `
-            -DBUILD_LAPACK_DEPRECATED=OFF `
-            -DNOFORTRAN=ON `
-            -DBUILD_WITHOUT_LAPACK=OFF `
-            -DDYNAMIC_ARCH=ON `
-            -DUSE_OPENMP=OFF `
-            -DUSE_THREAD=ON `
+            "-DBUILD_SHARED_LIBS=OFF" `
+            "-DBUILD_STATIC_LIBS=ON" `
+            "-DBUILD_TESTING=OFF" `
+            "-DBUILD_LAPACK_DEPRECATED=OFF" `
+            "-DNOFORTRAN=ON" `
+            "-DBUILD_WITHOUT_LAPACK=OFF" `
+            "-DDYNAMIC_ARCH=OFF" `
+            "-DUSE_OPENMP=OFF" `
+            "-DUSE_THREAD=ON" `
             -S "OpenBLAS-$env:OPENBLAS_VER" -B build-openblas
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-openblas --parallel
