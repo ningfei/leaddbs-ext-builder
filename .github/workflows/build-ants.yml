@@ -63,13 +63,12 @@ jobs:
             brew install ninja
           fi
 
-      - name: Build ANTs (${{ matrix.arch }})
+      - name: Build ITK and selected ANTs binaries (${{ matrix.arch }})
         run: |
           set -euo pipefail
           mkdir -p dist
 
           cmake -GNinja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX="$PWD/release" \
             -DCMAKE_OSX_ARCHITECTURES="${{ matrix.arch }}" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
             -DBUILD_SHARED_LIBS=OFF \
@@ -78,13 +77,29 @@ jobs:
             -DRUN_SHORT_TESTS=OFF \
             -DUSE_VTK=OFF \
             -DANTS_USE_QT=OFF \
-            -DBUILD_ALL_ANTS_APPS=OFF \
+            -DANTS_BUILD_WITH_CCACHE=OFF \
+            -DBUILD_ALL_ANTS_APPS=ON \
             -B build src
-          cmake --build build --parallel
-          cmake --install build/ANTS-build
+          cmake --build build --target ITKv6 --parallel
+
+          cmake -GNinja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="${{ matrix.arch }}" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DANTS_SUPERBUILD=OFF \
+            -DITK_DIR="$PWD/build/ITKv6-build" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_TESTING=OFF \
+            -DRUN_LONG_TESTS=OFF \
+            -DRUN_SHORT_TESTS=OFF \
+            -DUSE_VTK=OFF \
+            -DANTS_USE_QT=OFF \
+            -DBUILD_ALL_ANTS_APPS=ON \
+            -B build/ANTS-build src
+          # shellcheck disable=SC2086
+          cmake --build build/ANTS-build --target $ANTS_BINARIES --parallel
 
           for bin in $ANTS_BINARIES; do
-            src_bin="release/bin/${bin}"
+            src_bin="build/ANTS-build/Examples/${bin}"
             if [ ! -f "$src_bin" ]; then
               echo "ERROR: Expected binary not found: $src_bin" >&2
               exit 1
@@ -129,7 +144,7 @@ jobs:
           fetch-depth: 0
           path: src
 
-      - name: Build ANTs (Linux x86_64)
+      - name: Build ITK and selected ANTs binaries (Linux x86_64)
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -141,7 +156,6 @@ jobs:
           fi
 
           cmake "${GEN[@]}" -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX="$PWD/release" \
             -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++" \
             -DBUILD_SHARED_LIBS=OFF \
             -DBUILD_TESTING=OFF \
@@ -149,13 +163,28 @@ jobs:
             -DRUN_SHORT_TESTS=OFF \
             -DUSE_VTK=OFF \
             -DANTS_USE_QT=OFF \
-            -DBUILD_ALL_ANTS_APPS=OFF \
+            -DANTS_BUILD_WITH_CCACHE=OFF \
+            -DBUILD_ALL_ANTS_APPS=ON \
             -B build src
-          cmake --build build --parallel
-          cmake --install build/ANTS-build
+          cmake --build build --target ITKv6 --parallel 2
+
+          cmake "${GEN[@]}" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++" \
+            -DANTS_SUPERBUILD=OFF \
+            -DITK_DIR="$PWD/build/ITKv6-build" \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_TESTING=OFF \
+            -DRUN_LONG_TESTS=OFF \
+            -DRUN_SHORT_TESTS=OFF \
+            -DUSE_VTK=OFF \
+            -DANTS_USE_QT=OFF \
+            -DBUILD_ALL_ANTS_APPS=ON \
+            -B build/ANTS-build src
+          # shellcheck disable=SC2086
+          cmake --build build/ANTS-build --target $ANTS_BINARIES --parallel 2
 
           for bin in $ANTS_BINARIES; do
-            src_bin="release/bin/${bin}"
+            src_bin="build/ANTS-build/Examples/${bin}"
             if [ ! -f "$src_bin" ]; then
               echo "ERROR: Expected binary not found: $src_bin" >&2
               exit 1
@@ -203,6 +232,16 @@ jobs:
           git clone https://github.com/ANTsX/ANTs.git C:\a\s
           git -C C:\a\s checkout ${{ needs.resolve-ref.outputs.commit_sha }}
 
+          # Ensure ITKv6 SuperBuild links static MSVC runtime (/MT)
+          $itkCmake = "C:\a\s\SuperBuild\External_ITKv6.cmake"
+          $content = Get-Content $itkCmake -Raw
+          $patched = $content -replace '-DBUILD_TESTING:BOOL=OFF', "-DBUILD_TESTING:BOOL=OFF`n      -DCMAKE_MSVC_RUNTIME_LIBRARY:STRING=MultiThreaded`n      -DITK_MSVC_STATIC_RUNTIME_LIBRARY:BOOL=ON"
+          if ($patched -eq $content) {
+            Write-Error "Failed to patch External_ITKv6.cmake for static MSVC runtime"
+            exit 1
+          }
+          Set-Content $itkCmake $patched -NoNewline
+
       - name: Build and verify ANTs (Windows x86_64)
         shell: pwsh
         run: |
@@ -215,28 +254,41 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
 
           cmake -GNinja -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_INSTALL_PREFIX="C:/a/r" `
             -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
-            -DCMAKE_C_FLAGS_RELEASE="/MT /O2 /Ob2 /DNDEBUG" `
-            -DCMAKE_CXX_FLAGS_RELEASE="/MT /O2 /Ob2 /DNDEBUG" `
             -DBUILD_SHARED_LIBS=OFF `
             -DBUILD_TESTING=OFF `
             -DRUN_LONG_TESTS=OFF `
             -DRUN_SHORT_TESTS=OFF `
             -DUSE_VTK=OFF `
             -DANTS_USE_QT=OFF `
-            -DBUILD_ALL_ANTS_APPS=OFF `
+            -DANTS_BUILD_WITH_CCACHE=OFF `
+            -DBUILD_ALL_ANTS_APPS=ON `
             -B C:/a/b C:/a/s
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          cmake --build C:/a/b --parallel
+          cmake --build C:/a/b --target ITKv6 --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          cmake --install C:/a/b/ANTS-build
+          cmake -GNinja -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DANTS_SUPERBUILD=OFF `
+            -DITK_DIR="C:/a/b/ITKv6-build" `
+            -DBUILD_SHARED_LIBS=OFF `
+            -DBUILD_TESTING=OFF `
+            -DRUN_LONG_TESTS=OFF `
+            -DRUN_SHORT_TESTS=OFF `
+            -DUSE_VTK=OFF `
+            -DANTS_USE_QT=OFF `
+            -DBUILD_ALL_ANTS_APPS=ON `
+            -B C:/a/b/ANTS-build C:/a/s
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          foreach ($bin in $env:ANTS_BINARIES.Split(" ")) {
-            $srcBin = "C:\a\r\bin\${bin}.exe"
+          $targets = $env:ANTS_BINARIES.Split(" ")
+          & cmake --build C:/a/b/ANTS-build --target @targets --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          foreach ($bin in $targets) {
+            $srcBin = "C:\a\b\ANTS-build\Examples\${bin}.exe"
             if (-not (Test-Path $srcBin)) {
               Write-Error "Expected binary not found: $srcBin"
               exit 1
