@@ -37,7 +37,11 @@ target_include_directories(dsi_cuda PUBLIC
 target_compile_options(dsi_cuda PRIVATE
     $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda>
     $<$<COMPILE_LANGUAGE:CUDA>:-allow-unsupported-compiler>
-    $<$<AND:$<COMPILE_LANGUAGE:CUDA>,$<CXX_COMPILER_ID:MSVC>>:-Xcompiler=/utf-8,/Zc:__cplusplus,/bigobj>
 )
+if(MSVC)
+    target_compile_options(dsi_cuda PRIVATE
+        $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/utf-8,/Zc:__cplusplus,/bigobj>
+    )
+endif()
 
 target_link_libraries(dsi_cuda PUBLIC CUDA::cudart_static)

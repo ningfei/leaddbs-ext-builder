@@ -373,12 +373,11 @@ jobs:
             $cudaRoot = "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6"
             $srcDir = "$PWD/src" -replace '\\', '/'
             $cudaBuildDir = "$PWD/build_cuda" -replace '\\', '/'
-            & pwsh -File scripts/invoke-msvc-cuda-cmake.ps1 `
+            & "$PWD/scripts/invoke-msvc-cuda-cmake.ps1" `
               -SourceDir "patches/dsistudio/cuda" `
               -BuildDir $cudaBuildDir `
               -CudaRoot $cudaRoot `
               -CmakeArgs @("-DDSI_SRC=$srcDir")
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
             $cudaArgs = @(
               "-DENABLE_CUDA=ON",

@@ -358,7 +358,7 @@ jobs:
           if ($env:ENABLE_CUDA -eq "true") {
             $cudaRoot = "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6"
             $tiplDir = "$PWD/src/fsl/include/TIPL" -replace '\\', '/'
-            & pwsh -File scripts/invoke-msvc-cuda-cmake.ps1 `
+            & "$PWD/scripts/invoke-msvc-cuda-cmake.ps1" `
               -SourceDir "src/eddy" `
               -BuildDir "build_eddy_cuda" `
               -CudaRoot $cudaRoot `
@@ -369,7 +369,6 @@ jobs:
                 "-DZLIB_INCLUDE_DIR=$DEPS/include",
                 "-DZLIB_LIBRARY=$DEPS/lib/zlib.lib"
               )
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
             Copy-Item "build_eddy_cuda/eddy.exe" "dist/eddy_cuda.exe" -Force
             & pwsh -File scripts/check-windows-deps.ps1 -Binary "dist/eddy_cuda.exe"

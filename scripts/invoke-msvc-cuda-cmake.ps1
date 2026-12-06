@@ -13,7 +13,9 @@ param(
 $ErrorActionPreference = "Stop"
 
 & "$CudaRoot\bin\nvcc.exe" --version
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($LASTEXITCODE -ne 0) {
+    throw "nvcc --version failed with exit code $LASTEXITCODE"
+}
 
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vsLatest = & $vswhere -latest -property installationPath
@@ -69,7 +71,9 @@ $batPath = Join-Path ([IO.Path]::GetTempPath()) ("build_cuda_" + [Guid]::NewGuid
 try {
     [IO.File]::WriteAllText($batPath, ($batLines -join "`r`n"))
     & cmd.exe /c $batPath
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($LASTEXITCODE -ne 0) {
+        throw "CUDA CMake build failed with exit code $LASTEXITCODE"
+    }
 } finally {
     Remove-Item $batPath -Force -ErrorAction SilentlyContinue
 }
