@@ -357,11 +357,6 @@ jobs:
           UPSTREAM_REF: ${{ inputs.ref }}
         run: |
           set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -f "$TAG" "$GITHUB_SHA"
-          git push -f origin "refs/tags/$TAG"
-
           TITLE="ANTs (${VERSION} @ ${SHORT_SHA})"
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           cat <<EOF > release-notes.md
@@ -370,8 +365,8 @@ jobs:
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "$TITLE" --notes-file release-notes.md
+            gh release edit "$TAG" --target "$GITHUB_SHA" --title "$TITLE" --notes-file release-notes.md
             gh release upload "$TAG" ANTs.zip --clobber
           else
-            gh release create "$TAG" ANTs.zip --title "$TITLE" --notes-file release-notes.md
+            gh release create "$TAG" ANTs.zip --target "$GITHUB_SHA" --title "$TITLE" --notes-file release-notes.md
           fi

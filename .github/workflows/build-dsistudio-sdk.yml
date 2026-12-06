@@ -749,12 +749,12 @@ jobs:
 
           | Component | Version | Notes |
           | :--- | :--- | :--- |
-          | Qt6 | \`${QT_VER}\` | Static \`qtbase\` + \`qtsvg\` + \`qtimageformats\` + \`qtcharts\` (\`GLWidget\` renamed to \`QtChartsGLWidget\`); native TLS (\`SecureTransport\` / \`-openssl-runtime\` / \`Schannel\`) |
-          | zlib | \`${ZLIB_VER}\` | Static |
-          | libaec (SZIP) | \`${LIBAEC_VER}\` | Static (\`libszip.a\` / \`libszip.lib\`) |
-          | HDF5 | \`${HDF5_VER}\` | Static C library with deflate + szip |
-          | MATIO | \`${MATIO_VER}\` | Static, \`MAT_FT_MAT73\` default |
-          | OpenBLAS | \`${OPENBLAS_VER}\` | Static pure-C + f2c LAPACK (\`DYNAMIC_ARCH=ON\` on Linux, native x64 on Windows) |
+          | Qt6 | [v${QT_VER}](https://github.com/qt/qtbase/tree/v${QT_VER}) | Static \`qtbase\` + \`qtsvg\` + \`qtimageformats\` + \`qtcharts\` (\`GLWidget\` renamed to \`QtChartsGLWidget\`); native TLS (\`SecureTransport\` / \`-openssl-runtime\` / \`Schannel\`) |
+          | zlib | [v${ZLIB_VER}](https://github.com/madler/zlib/releases/tag/v${ZLIB_VER}) | Static |
+          | libaec (SZIP) | [v${LIBAEC_VER}](https://github.com/MathisRosenhauer/libaec/releases/tag/v${LIBAEC_VER}) | Static (\`libszip.a\` / \`libszip.lib\`) |
+          | HDF5 | [hdf5_${HDF5_VER}](https://github.com/HDFGroup/hdf5/releases/tag/hdf5_${HDF5_VER}) | Static C library with deflate + szip |
+          | MATIO | [v${MATIO_VER}](https://github.com/tbeu/matio/releases/tag/v${MATIO_VER}) | Static, \`MAT_FT_MAT73\` default |
+          | OpenBLAS | [v${OPENBLAS_VER}](https://github.com/OpenMathLib/OpenBLAS/releases/tag/v${OPENBLAS_VER}) | Static pure-C + f2c LAPACK (\`DYNAMIC_ARCH=ON\` on Linux, native x64 on Windows) |
 
           - Workflow: [Run #${GITHUB_RUN_NUMBER}](${RUN_URL})
           EOF

@@ -77,6 +77,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: dsistudio-data
+          ATLAS_REF: ${{ inputs.atlas_ref || 'main' }}
+          TRACT_REF: ${{ inputs.tract_ref || 'main' }}
+          UNET_REF: ${{ inputs.unet_ref || 'main' }}
+          AI_REF: ${{ inputs.ai_ref || 'main' }}
           ATLAS_SHA: ${{ steps.pack.outputs.atlas_sha }}
           ATLAS_SHORT: ${{ steps.pack.outputs.atlas_short }}
           TRACT_SHA: ${{ steps.pack.outputs.tract_sha }}
@@ -95,10 +99,10 @@ jobs:
 
           | Directory | Upstream Repository | Commit |
           | :--- | :--- | :--- |
-          | \`atlas/\` | \`data-others/atlas\` | [${ATLAS_SHORT}](https://github.com/data-others/atlas/commit/${ATLAS_SHA}) |
-          | \`tract/\` | \`data-others/tract\` | [${TRACT_SHORT}](https://github.com/data-others/tract/commit/${TRACT_SHA}) |
-          | \`unet/\` | \`data-others/unet\` | [${UNET_SHORT}](https://github.com/data-others/unet/commit/${UNET_SHA}) |
-          | \`ai/\` | \`frankyeh/DSI-Studio-AI\` | [${AI_SHORT}](https://github.com/frankyeh/DSI-Studio-AI/commit/${AI_SHA}) |
+          | \`atlas/\` | [data-others/atlas](https://github.com/data-others/atlas/tree/${ATLAS_REF}) | [${ATLAS_SHORT}](https://github.com/data-others/atlas/commit/${ATLAS_SHA}) |
+          | \`tract/\` | [data-others/tract](https://github.com/data-others/tract/tree/${TRACT_REF}) | [${TRACT_SHORT}](https://github.com/data-others/tract/commit/${TRACT_SHA}) |
+          | \`unet/\` | [data-others/unet](https://github.com/data-others/unet/tree/${UNET_REF}) | [${UNET_SHORT}](https://github.com/data-others/unet/commit/${UNET_SHA}) |
+          | \`ai/\` | [frankyeh/DSI-Studio-AI](https://github.com/frankyeh/DSI-Studio-AI/tree/${AI_REF}) | [${AI_SHORT}](https://github.com/frankyeh/DSI-Studio-AI/commit/${AI_SHA}) |
 
           - Workflow: [Run #${GITHUB_RUN_NUMBER}](${RUN_URL})
           EOF
