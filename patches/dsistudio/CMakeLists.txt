@@ -63,6 +63,13 @@ set(ZLIB_USE_STATIC_LIBS ON)
 find_package(Threads REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(OpenGL REQUIRED)
+
+# Pre-define WrapOpenGL::WrapOpenGL on macOS without legacy Carbon AGL.framework (removed in Xcode 26+ SDKs)
+if(APPLE AND NOT TARGET WrapOpenGL::WrapOpenGL)
+    add_library(WrapOpenGL::WrapOpenGL INTERFACE IMPORTED)
+    target_link_libraries(WrapOpenGL::WrapOpenGL INTERFACE "-framework OpenGL")
+endif()
+
 find_package(Qt6 COMPONENTS Core Gui OpenGL OpenGLWidgets Charts Network Widgets Svg REQUIRED)
 
 if(ENABLE_CUDA)

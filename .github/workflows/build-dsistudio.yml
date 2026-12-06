@@ -35,6 +35,7 @@ permissions:
 jobs:
   preflight:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       dsi_sha: ${{ steps.check.outputs.dsi_sha }}
       dsi_short: ${{ steps.check.outputs.dsi_short }}
@@ -90,8 +91,7 @@ jobs:
   build-macos:
     needs: preflight
     runs-on: macos-15
-    outputs:
-      version: ${{ steps.build.outputs.version }}
+    timeout-minutes: 45
     steps:
       - name: Checkout builder scripts & patches
         uses: actions/checkout@v7
@@ -132,7 +132,6 @@ jobs:
           zstd -dc "$RUNNER_TEMP/sdk-macos-universal.tar.zst" | tar -C /tmp -xf -
 
       - name: Build Universal2 dsi_studio and verify static deps
-        id: build
         run: |
           set -euo pipefail
           SDK="/tmp/dsistudio-sdk"
@@ -166,7 +165,6 @@ jobs:
 
           VER_LINE="$(./dist/dsi_studio.maca64 --version | head -n 1)"
           echo "Version output: $VER_LINE"
-          echo "version=${VER_LINE}" >> "$GITHUB_OUTPUT"
 
           cp -r src/other/* dist/
 
@@ -181,6 +179,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: quay.io/pypa/manylinux_2_28_x86_64
+    timeout-minutes: 45
     steps:
       - name: Checkout builder scripts & patches
         uses: actions/checkout@v7
@@ -265,22 +264,6 @@ jobs:
               CUDA_HOST_CXX="$(command -v g++)"
               CUDA_HOST_CC="$(command -v gcc)"
             fi
-            mkdir -p cuda-sub
-            cat > cuda-sub/CMakeLists.txt <<'EOF'
-          cmake_minimum_required(VERSION 3.21)
-          project(dsi_cuda LANGUAGES CXX CUDA)
-          set(CMAKE_CXX_STANDARD 17)
-          set(CMAKE_CUDA_STANDARD 17)
-          set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-          set(CMAKE_CUDA_ARCHITECTURES "60;61;70;75;80;86;89;90-real;90-virtual" CACHE STRING "" FORCE)
-          file(GLOB CU_SRCS "${DSI_SRC}/cuda/*.cu")
-          list(SORT CU_SRCS)
-          add_library(dsi_cuda STATIC ${CU_SRCS})
-          set_property(TARGET dsi_cuda PROPERTY CUDA_RUNTIME_LIBRARY Static)
-          target_compile_definitions(dsi_cuda PRIVATE TIPL_USE_CUDA QT6_PATCH)
-          target_include_directories(dsi_cuda PRIVATE "${DSI_SRC}" "${DSI_SRC}/libs" "${DSI_SRC}/TIPL")
-          target_compile_options(dsi_cuda PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda> $<$<COMPILE_LANGUAGE:CUDA>:-allow-unsupported-compiler>)
-          EOF
             cmake -GNinja \
               -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_C_COMPILER="$CUDA_HOST_CC" \
@@ -288,7 +271,7 @@ jobs:
               -DCMAKE_CUDA_HOST_COMPILER="$CUDA_HOST_CXX" \
               -DCUDAToolkit_ROOT="/usr/local/cuda-12.6" \
               -DDSI_SRC="$PWD/src" \
-              -S cuda-sub -B build-cuda
+              -S patches/dsistudio/cuda -B build-cuda
             cmake --build build-cuda --parallel
             ls -lh build-cuda/libdsi_cuda.a
             CUDA_ARGS=(-DENABLE_CUDA=ON -DPREBUILT_CUDA_LIB="$PWD/build-cuda/libdsi_cuda.a" -DCUDAToolkit_ROOT="/usr/local/cuda-12.6")
@@ -312,11 +295,6 @@ jobs:
           strip -sx dist/dsi_studio.glnxa64
 
           bash scripts/check-linux-deps.sh dist/dsi_studio.glnxa64 2.28 --allow-gui
-          readelf -d dist/dsi_studio.glnxa64 > /tmp/dsi_dyn.txt
-          if grep -Eq 'lib(cudart|cublas|cufft|curand|cusolver|cusparse|nvrtc|Qt6|hdf5|matio)[^ ]*\.so' /tmp/dsi_dyn.txt; then
-            echo "ERROR: Unexpected dynamic dependency found in dsi_studio.glnxa64!" >&2
-            exit 1
-          fi
           ./dist/dsi_studio.glnxa64 --version
 
       - name: Upload Linux binary
@@ -328,6 +306,7 @@ jobs:
   build-windows:
     needs: preflight
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout builder scripts & patches
         uses: actions/checkout@v7
@@ -392,70 +371,13 @@ jobs:
           $cudaArgs = @("-DENABLE_CUDA=OFF")
           if ($env:ENABLE_CUDA -eq "true") {
             $cudaRoot = "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6"
-            & "$cudaRoot\bin\nvcc.exe" --version
-
-            $vs17 = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -latest -property installationPath
-            if ($vs17 -and (Test-Path "$vs17\Common7\Tools\VsDevCmd.bat")) {
-              Write-Host "Using preinstalled VS 2022 for CUDA kernels: $vs17"
-              $vsCudaCmd = "`"$vs17\Common7\Tools\VsDevCmd.bat`" -arch=x64 -host_arch=x64"
-            } else {
-              Write-Host "Installing CUDA-compatible MSVC 14.39 toolset into $vsPath..."
-              $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
-              $p = Start-Process -FilePath $installer -ArgumentList "modify --installPath `"$vsPath`" --add Microsoft.VisualStudio.Component.VC.14.39.17.9.x86.x64 --quiet --norestart --nocache" -Wait -PassThru
-              if ($p.ExitCode -ne 0) { throw "vs_installer failed with code $($p.ExitCode)" }
-              $vsCudaCmd = "`"$vsPath\Common7\Tools\VsDevCmd.bat`" -arch=x64 -host_arch=x64 -vcvars_ver=14.39"
-            }
-
-            $srcDir = ("$PWD/src" -replace '\\', '/')
-            $cudaProjectDir = "$env:RUNNER_TEMP\dsi_cuda_proj"
-            New-Item -ItemType Directory -Force -Path $cudaProjectDir | Out-Null
-            $cudaCmLines = @(
-              'cmake_minimum_required(VERSION 3.21)',
-              'project(dsi_cuda LANGUAGES CUDA CXX C)',
-              'set(CMAKE_CXX_STANDARD 17)',
-              'set(CMAKE_CXX_STANDARD_REQUIRED ON)',
-              'set(CMAKE_CUDA_STANDARD 17)',
-              'set(CMAKE_CUDA_STANDARD_REQUIRED ON)',
-              'set(CMAKE_CUDA_ARCHITECTURES "60;61;70;75;80;86;89;90-real;90-virtual" CACHE STRING "" FORCE)',
-              'find_package(CUDAToolkit REQUIRED)',
-              "file(GLOB DSI_CUDA_SRCS `"$srcDir/cuda/*.cu`")",
-              'list(SORT DSI_CUDA_SRCS)',
-              'add_library(dsi_cuda STATIC ${DSI_CUDA_SRCS})',
-              'set_property(TARGET dsi_cuda PROPERTY CUDA_RUNTIME_LIBRARY Static)',
-              'target_compile_definitions(dsi_cuda PUBLIC TIPL_USE_CUDA QT6_PATCH)',
-              "target_include_directories(dsi_cuda PUBLIC `"$srcDir/libs`" `"$srcDir/libs/dsi`" `"$srcDir/libs/tracking`" `"$srcDir/libs/mapping`" `"$srcDir/dicom`" `"$srcDir`" `"$srcDir/TIPL`")",
-              'target_compile_options(dsi_cuda PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda> $<$<COMPILE_LANGUAGE:CUDA>:-allow-unsupported-compiler> $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=/utf-8,/Zc:__cplusplus,/bigobj>)',
-              'target_link_libraries(dsi_cuda PUBLIC CUDA::cudart_static)'
-            )
-            [IO.File]::WriteAllText("$cudaProjectDir\CMakeLists.txt", ($cudaCmLines -join "`r`n"))
-
-            $ninjaDir = Split-Path (Get-Command ninja).Source -Parent
-            $cmakeDir = Split-Path (Get-Command cmake).Source -Parent
-            $cudaProjPosix = ($cudaProjectDir -replace '\\', '/')
-            $cudaBuildDir = ("$PWD/build_cuda" -replace '\\', '/')
-            $batLines = @(
-              '@echo off',
-              'set "INCLUDE="',
-              'set "LIB="',
-              'set "LIBPATH="',
-              'set "VSCMD_VER="',
-              'set "VSINSTALLDIR="',
-              'set "VCINSTALLDIR="',
-              'set "VCToolsInstallDir="',
-              'set "VCToolsVersion="',
-              "set `"PATH=C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;$cmakeDir;$ninjaDir`"",
-              "call $vsCudaCmd",
-              'if errorlevel 1 exit /b 1',
-              'set "PATH=C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.6\bin;%PATH%"',
-              'set "NVCC_PREPEND_FLAGS=--use-local-env -allow-unsupported-compiler"',
-              'where cl',
-              "cmake -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `"-DCUDAToolkit_ROOT=$cudaRoot`" `"-DCMAKE_CUDA_FLAGS=--use-local-env -allow-unsupported-compiler -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`" -S `"$cudaProjPosix`" -B `"$cudaBuildDir`"",
-              'if errorlevel 1 exit /b 1',
-              "cmake --build `"$cudaBuildDir`" --config Release --parallel",
-              'if errorlevel 1 exit /b 1'
-            )
-            [IO.File]::WriteAllText("$env:RUNNER_TEMP\build_dsi_cuda.bat", ($batLines -join "`r`n"))
-            & cmd.exe /c "$env:RUNNER_TEMP\build_dsi_cuda.bat"
+            $srcDir = "$PWD/src" -replace '\\', '/'
+            $cudaBuildDir = "$PWD/build_cuda" -replace '\\', '/'
+            & pwsh -File scripts/invoke-msvc-cuda-cmake.ps1 `
+              -SourceDir "patches/dsistudio/cuda" `
+              -BuildDir $cudaBuildDir `
+              -CudaRoot $cudaRoot `
+              -CmakeArgs @("-DDSI_SRC=$srcDir")
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
             $cudaArgs = @(
@@ -502,6 +424,7 @@ jobs:
   release:
     needs: [preflight, build-macos, build-linux, build-windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7

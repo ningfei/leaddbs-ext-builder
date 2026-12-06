@@ -33,6 +33,18 @@ All builds pull directly from upstream (`frankyeh/*`) and apply 3-way Git patche
    ./scripts/update-patches.sh --export   # re-export --full-index patches
    ```
 
+#### Patch Inventory (`patches/`)
+
+| Target | File | Purpose |
+| :--- | :--- | :--- |
+| `TIPL` | `0001-Suppress-ANSI-color-codes-when-invoked-from-MATLAB.patch` | Suppress terminal ANSI escape codes when stdout is piped or called from MATLAB |
+| `TIPL` | `0002-Fix-invalid-const-qualifier-on-copy-assignment-in-cu.patch` | Fix GCC 14 compilation error (`operator=() const`) in `TIPL/cu.hpp` |
+| `DSI-Studio` | `0001-Use-MATIO-to-write-v7.3-MAT-tract-files.patch` | Write HDF5-backed `.mat` v7.3 tract files (>2 GB safe) via static MATIO |
+| `DSI-Studio` | `0002-Support-exporting-b0-and-mask-from-src-sz-files.patch` | Support `--action=exp --export=b0,mask` on `.src.gz` / `.sz` inputs |
+| `DSI-Studio` | `0003-Support-platform-suffixed-TinyFSL-plugins-eddy-fallb.patch` | Resolve `.maca64`/`.maci64`/`.glnxa64` plugins, `eddy_cuda -> eddy` fallback, and `--resample=0` no-op |
+| `DSI-Studio` | `0004-Fall-back-to-CPU-when-CUDA-is-unavailable-and-suppre.patch` | Fall back to CPU instead of aborting without a GPU, and skip FSL license modal in CLI/MATLAB |
+| `DSI-Studio` | `CMakeLists.txt` & `cuda/CMakeLists.txt` | Cross-platform static Qt6/MATIO/HDF5 build and isolated static CUDA 12.6 kernel library |
+
 ## Sync to Lead-DBS
 
 ```bash

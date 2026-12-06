@@ -30,6 +30,7 @@ env:
 jobs:
   preflight:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       tinyfsl_sha: ${{ steps.resolve.outputs.tinyfsl_sha }}
       tinyfsl_short: ${{ steps.resolve.outputs.tinyfsl_short }}
@@ -65,6 +66,7 @@ jobs:
   build-macos:
     needs: preflight
     runs-on: macos-15
+    timeout-minutes: 75
     steps:
       - name: Checkout builder scripts & patches
         uses: actions/checkout@v7
@@ -147,6 +149,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: quay.io/pypa/manylinux_2_28_x86_64
+    timeout-minutes: 75
     steps:
       - name: Checkout builder scripts & patches
         uses: actions/checkout@v7
@@ -251,11 +254,6 @@ jobs:
             cp build_eddy_cuda/eddy dist/eddy_cuda.glnxa64
             strip -sx dist/eddy_cuda.glnxa64
             bash scripts/check-linux-deps.sh dist/eddy_cuda.glnxa64 2.28
-            readelf -d dist/eddy_cuda.glnxa64 > /tmp/eddy_dyn.txt
-            if grep -Eq 'lib(cudart|cublas|cufft|curand|cusolver|cusparse|nvrtc)[^ ]*\.so' /tmp/eddy_dyn.txt; then
-              echo "ERROR: Unexpected dynamic CUDA toolkit dependency in eddy_cuda.glnxa64!" >&2
-              exit 1
-            fi
           fi
 
       - name: Upload Linux binaries
@@ -267,6 +265,7 @@ jobs:
   build-windows:
     needs: preflight
     runs-on: windows-latest
+    timeout-minutes: 75
     steps:
       - name: Checkout builder scripts & patches
         uses: actions/checkout@v7
@@ -358,46 +357,18 @@ jobs:
 
           if ($env:ENABLE_CUDA -eq "true") {
             $cudaRoot = "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6"
-            & "$cudaRoot\bin\nvcc.exe" --version
-
-            $vs17 = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -version "[17.0,18.0)" -latest -property installationPath
-            if ($vs17 -and (Test-Path "$vs17\Common7\Tools\VsDevCmd.bat")) {
-              Write-Host "Using preinstalled VS 2022 for CUDA: $vs17"
-              $vsCudaCmd = "`"$vs17\Common7\Tools\VsDevCmd.bat`" -arch=x64 -host_arch=x64"
-            } else {
-              Write-Host "Installing CUDA-compatible MSVC 14.39 toolset into $vsPath..."
-              $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
-              $p = Start-Process -FilePath $installer -ArgumentList "modify --installPath `"$vsPath`" --add Microsoft.VisualStudio.Component.VC.14.39.17.9.x86.x64 --quiet --norestart --nocache" -Wait -PassThru
-              if ($p.ExitCode -ne 0) { throw "vs_installer failed with code $($p.ExitCode)" }
-              $vsCudaCmd = "`"$vsPath\Common7\Tools\VsDevCmd.bat`" -arch=x64 -host_arch=x64 -vcvars_ver=14.39"
-            }
-
-            $ninjaDir = Split-Path (Get-Command ninja).Source -Parent
-            $cmakeDir = Split-Path (Get-Command cmake).Source -Parent
             $tiplDir = "$PWD/src/fsl/include/TIPL" -replace '\\', '/'
-            $batLines = @(
-              '@echo off',
-              'set "INCLUDE="',
-              'set "LIB="',
-              'set "LIBPATH="',
-              'set "VSCMD_VER="',
-              'set "VSINSTALLDIR="',
-              'set "VCINSTALLDIR="',
-              'set "VCToolsInstallDir="',
-              'set "VCToolsVersion="',
-              "set `"PATH=C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;$cmakeDir;$ninjaDir`"",
-              "call $vsCudaCmd",
-              'if errorlevel 1 exit /b 1',
-              'set "PATH=C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.6\bin;%PATH%"',
-              'set "NVCC_PREPEND_FLAGS=--use-local-env -allow-unsupported-compiler"',
-              'where cl',
-              "cmake -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCUDA_ARCH=all `"-DCUDAToolkit_ROOT=$cudaRoot`" `"-DCMAKE_CUDA_FLAGS=--use-local-env -allow-unsupported-compiler -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`" `"-DBLAS_LIBRARIES=$DEPS/lib/openblas.lib`" `"-DTIPL_DIR=$tiplDir`" `"-DZLIB_INCLUDE_DIR=$DEPS/include`" `"-DZLIB_LIBRARY=$DEPS/lib/zlib.lib`" -S src/eddy -B build_eddy_cuda",
-              'if errorlevel 1 exit /b 1',
-              'cmake --build build_eddy_cuda --config Release --parallel',
-              'if errorlevel 1 exit /b 1'
-            )
-            [IO.File]::WriteAllText("$env:RUNNER_TEMP\build_eddy_cuda.bat", ($batLines -join "`r`n"))
-            & cmd.exe /c "$env:RUNNER_TEMP\build_eddy_cuda.bat"
+            & pwsh -File scripts/invoke-msvc-cuda-cmake.ps1 `
+              -SourceDir "src/eddy" `
+              -BuildDir "build_eddy_cuda" `
+              -CudaRoot $cudaRoot `
+              -CmakeArgs @(
+                "-DCUDA_ARCH=all",
+                "-DBLAS_LIBRARIES=$DEPS/lib/openblas.lib",
+                "-DTIPL_DIR=$tiplDir",
+                "-DZLIB_INCLUDE_DIR=$DEPS/include",
+                "-DZLIB_LIBRARY=$DEPS/lib/zlib.lib"
+              )
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
             Copy-Item "build_eddy_cuda/eddy.exe" "dist/eddy_cuda.exe" -Force
@@ -415,6 +386,7 @@ jobs:
   release:
     needs: [preflight, build-macos, build-linux, build-windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7

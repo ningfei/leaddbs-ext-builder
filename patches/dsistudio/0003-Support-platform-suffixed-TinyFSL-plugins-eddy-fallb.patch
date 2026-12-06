@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Ningfei Li <ningfei.li@gmail.com>
 Date: Sat, 5 Dec 2026 23:05:55 +0800
-Subject: [PATCH 3/4] Support platform-suffixed TinyFSL plugins, eddy fallback,
- and zero resample no-op
+Subject: [PATCH] Support platform-suffixed TinyFSL plugins, eddy fallback, and
+ zero resample no-op
 
 
 diff --git a/libs/dsi/image_model.cpp b/libs/dsi/image_model.cpp

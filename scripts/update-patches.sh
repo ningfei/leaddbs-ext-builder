@@ -114,6 +114,7 @@ export_one() {
   git -C "$dest" format-patch \
     --full-index \
     --zero-commit \
+    --no-numbered \
     --no-signature \
     --no-stat \
     -o "$tmp_out" \
