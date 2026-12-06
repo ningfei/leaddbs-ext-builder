@@ -50,14 +50,14 @@ All builds pull directly from upstream (`frankyeh/*`) and apply 3-way Git patche
 ```bash
 # dcm2niix
 gh release download dcm2niix -R ningfei/leaddbs-ext-builder -p dcm2niix.zip -D /tmp --clobber
-unzip -o /tmp/dcm2niix.zip -d /path/to/leaddbs/ext_libs/dcm2nii/
+unzip -o /tmp/dcm2niix.zip -d leaddbs/ext_libs/dcm2nii/
 
 # ANTs
 gh release download ANTs -R ningfei/leaddbs-ext-builder -p ANTs.zip -D /tmp --clobber
-unzip -o /tmp/ANTs.zip -d /path/to/leaddbs/ext_libs/ANTs/
+unzip -o /tmp/ANTs.zip -d leaddbs/ext_libs/ANTs/
 
 # DSI-Studio (clean old layout first while preserving .gitignore)
-DSI_DIR="/path/to/leaddbs/ext_libs/dsi_studio"
+DSI_DIR="leaddbs/ext_libs/dsi_studio"
 find "$DSI_DIR" -mindepth 1 ! -name '.gitignore' -exec rm -rf {} +
 gh release download dsistudio -R ningfei/leaddbs-ext-builder -p dsistudio.zip -D /tmp --clobber
 unzip -o /tmp/dsistudio.zip -d "$DSI_DIR"
