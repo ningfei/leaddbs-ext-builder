@@ -488,7 +488,7 @@ jobs:
 
           PLUGIN_STATUS="No (standalone binaries; download \`tinyfsl.zip\` separately if needed)"
           if [ "$BUNDLE_TINYFSL" = "true" ]; then
-            PLUGIN_STATUS="Yes (\`plugin/\` bundled from \`tinyfsl\` release)"
+            PLUGIN_STATUS="Yes (\`plugin/\` CPU tools bundled from \`tinyfsl.zip\`; optional \`eddy_cuda.zip\` separate)"
           fi
 
           DATA_STATUS="No (download \`dsistudio-data.zip\` separately if needed)"

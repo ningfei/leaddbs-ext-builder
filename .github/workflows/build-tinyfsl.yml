@@ -397,29 +397,38 @@ jobs:
           path: pack
           merge-multiple: true
 
-      - name: Verify and package tinyfsl.zip
+      - name: Verify and package tinyfsl.zip (and optional eddy_cuda.zip)
         env:
           ENABLE_CUDA: ${{ inputs.enable_cuda }}
         run: |
           set -euo pipefail
           ls -lh pack/
           test -f pack/FSL_LICENSE
+          CPU_FILES=(FSL_LICENSE)
           for app in $TINYFSL_APPS; do
             for ext in glnxa64 maca64 maci64 exe; do
               if [ ! -f "pack/${app}.${ext}" ]; then
                 echo "ERROR: Missing pack/${app}.${ext}" >&2
                 exit 1
               fi
+              CPU_FILES+=("${app}.${ext}")
             done
           done
-          if [ "$ENABLE_CUDA" = "true" ]; then
-            test -f pack/eddy_cuda.glnxa64
-            test -f pack/eddy_cuda.exe
-          fi
 
           chmod 755 pack/*.glnxa64 pack/*.maca64 pack/*.maci64
-          (cd pack && zip -9 ../tinyfsl.zip *)
+          (cd pack && zip -9 ../tinyfsl.zip "${CPU_FILES[@]}")
           unzip -l tinyfsl.zip
+
+          if [ "$ENABLE_CUDA" = "true" ]; then
+            for f in eddy_cuda.glnxa64 eddy_cuda.exe cublas64_12.dll cublasLt64_12.dll; do
+              if [ ! -f "pack/${f}" ]; then
+                echo "ERROR: Missing pack/${f}" >&2
+                exit 1
+              fi
+            done
+            (cd pack && zip -9 ../eddy_cuda.zip eddy_cuda.glnxa64 eddy_cuda.exe cublas64_12.dll cublasLt64_12.dll)
+            unzip -l eddy_cuda.zip
+          fi
 
       - name: Publish rolling tinyfsl release
         env:
@@ -432,15 +441,17 @@ jobs:
           ENABLE_CUDA: ${{ inputs.enable_cuda }}
         run: |
           set -euo pipefail
-          CUDA_LABEL="No (CPU only)"
+          ASSETS=(tinyfsl.zip)
+          CUDA_LABEL="Not rebuilt in this run (existing \`eddy_cuda.zip\` asset preserved if present)"
           if [ "$ENABLE_CUDA" = "true" ]; then
-            CUDA_LABEL="Yes (CUDA 12.6 \`eddy_cuda\` included)"
+            ASSETS+=(eddy_cuda.zip)
+            CUDA_LABEL="Yes (packaged separately as \`eddy_cuda.zip\`, CUDA 12.6)"
           fi
 
           TITLE="TinyFSL (${TINYFSL_SHORT})"
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           cat <<EOF > release-notes.md
-          Static cross-platform TinyFSL binaries (\`topup\`, \`applytopup\`, \`bet2\`, \`eddy\`).
+          Static cross-platform TinyFSL binaries (\`topup\`, \`applytopup\`, \`bet2\`, \`eddy\` in \`tinyfsl.zip\`; optional GPU \`eddy_cuda\` in \`eddy_cuda.zip\`).
 
           | Item | Value |
           | :--- | :--- |
@@ -452,7 +463,7 @@ jobs:
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --target "$GITHUB_SHA" --title "$TITLE" --notes-file release-notes.md
-            gh release upload "$TAG" tinyfsl.zip --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
-            gh release create "$TAG" tinyfsl.zip --target "$GITHUB_SHA" --title "$TITLE" --notes-file release-notes.md
+            gh release create "$TAG" "${ASSETS[@]}" --target "$GITHUB_SHA" --title "$TITLE" --notes-file release-notes.md
           fi

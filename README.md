@@ -11,7 +11,7 @@ All workflows are triggered manually via `workflow_dispatch` and update a rollin
 | `dcm2niix` | [build-dcm2niix.yml](https://github.com/ningfei/leaddbs-ext-builder/actions/workflows/build-dcm2niix.yml) | [rordenlab/dcm2niix@development](https://github.com/rordenlab/dcm2niix/tree/development) | [dcm2niix](https://github.com/ningfei/leaddbs-ext-builder/releases/tag/dcm2niix) | [dcm2niix.zip](https://github.com/ningfei/leaddbs-ext-builder/releases/download/dcm2niix/dcm2niix.zip) |
 | `ANTs` | [build-ants.yml](https://github.com/ningfei/leaddbs-ext-builder/actions/workflows/build-ants.yml) | [ANTsX/ANTs@main](https://github.com/ANTsX/ANTs/tree/main) | [ANTs](https://github.com/ningfei/leaddbs-ext-builder/releases/tag/ANTs) | [ANTs.zip](https://github.com/ningfei/leaddbs-ext-builder/releases/download/ANTs/ANTs.zip) |
 | `dsistudio-sdk` | [build-dsistudio-sdk.yml](https://github.com/ningfei/leaddbs-ext-builder/actions/workflows/build-dsistudio-sdk.yml) | [qt/qtbase@v6.8.3](https://github.com/qt/qtbase/tree/v6.8.3) / [madler/zlib@v1.3.1](https://github.com/madler/zlib/releases/tag/v1.3.1) / [MathisRosenhauer/libaec@v1.1.8](https://github.com/MathisRosenhauer/libaec/releases/tag/v1.1.8) / [HDFGroup/hdf5@hdf5_1.14.6](https://github.com/HDFGroup/hdf5/releases/tag/hdf5_1.14.6) / [tbeu/matio@v1.5.30](https://github.com/tbeu/matio/releases/tag/v1.5.30) / [OpenMathLib/OpenBLAS@v0.3.34](https://github.com/OpenMathLib/OpenBLAS/releases/tag/v0.3.34) | [dsistudio-sdk](https://github.com/ningfei/leaddbs-ext-builder/releases/tag/dsistudio-sdk) | [sdk-macos-universal.tar.zst](https://github.com/ningfei/leaddbs-ext-builder/releases/download/dsistudio-sdk/sdk-macos-universal.tar.zst), [sdk-linux-x64.tar.zst](https://github.com/ningfei/leaddbs-ext-builder/releases/download/dsistudio-sdk/sdk-linux-x64.tar.zst), [sdk-windows-x64.7z](https://github.com/ningfei/leaddbs-ext-builder/releases/download/dsistudio-sdk/sdk-windows-x64.7z) |
-| `TinyFSL` | [build-tinyfsl.yml](https://github.com/ningfei/leaddbs-ext-builder/actions/workflows/build-tinyfsl.yml) | [frankyeh/TinyFSL@main](https://github.com/frankyeh/TinyFSL/tree/main) + [frankyeh/TIPL@master](https://github.com/frankyeh/TIPL/tree/master) | [tinyfsl](https://github.com/ningfei/leaddbs-ext-builder/releases/tag/tinyfsl) | [tinyfsl.zip](https://github.com/ningfei/leaddbs-ext-builder/releases/download/tinyfsl/tinyfsl.zip) |
+| `TinyFSL` | [build-tinyfsl.yml](https://github.com/ningfei/leaddbs-ext-builder/actions/workflows/build-tinyfsl.yml) | [frankyeh/TinyFSL@main](https://github.com/frankyeh/TinyFSL/tree/main) + [frankyeh/TIPL@master](https://github.com/frankyeh/TIPL/tree/master) | [tinyfsl](https://github.com/ningfei/leaddbs-ext-builder/releases/tag/tinyfsl) | [tinyfsl.zip](https://github.com/ningfei/leaddbs-ext-builder/releases/download/tinyfsl/tinyfsl.zip), [eddy_cuda.zip](https://github.com/ningfei/leaddbs-ext-builder/releases/download/tinyfsl/eddy_cuda.zip) *(optional)* |
 | `DSI-Studio Data` | [build-dsistudio-data.yml](https://github.com/ningfei/leaddbs-ext-builder/actions/workflows/build-dsistudio-data.yml) | [data-others/atlas@main](https://github.com/data-others/atlas/tree/main) + [data-others/tract@main](https://github.com/data-others/tract/tree/main) + [data-others/unet@main](https://github.com/data-others/unet/tree/main) + [frankyeh/DSI-Studio-AI@main](https://github.com/frankyeh/DSI-Studio-AI/tree/main) | [dsistudio-data](https://github.com/ningfei/leaddbs-ext-builder/releases/tag/dsistudio-data) | [dsistudio-data.zip](https://github.com/ningfei/leaddbs-ext-builder/releases/download/dsistudio-data/dsistudio-data.zip) |
 | `DSI-Studio` | [build-dsistudio.yml](https://github.com/ningfei/leaddbs-ext-builder/actions/workflows/build-dsistudio.yml) | [frankyeh/DSI-Studio@master](https://github.com/frankyeh/DSI-Studio/tree/master) + [frankyeh/TIPL@master](https://github.com/frankyeh/TIPL/tree/master) | [dsistudio](https://github.com/ningfei/leaddbs-ext-builder/releases/tag/dsistudio) | [dsistudio.zip](https://github.com/ningfei/leaddbs-ext-builder/releases/download/dsistudio/dsistudio.zip) |
 
@@ -21,11 +21,11 @@ All builds pull directly from upstream (`frankyeh/*`) and apply 3-way Git patche
 
 1. **First-time setup** (or when bumping Qt/HDF5/MATIO/OpenBLAS): run `Build DSI-Studio Static SDK` (`build-dsistudio-sdk.yml`).
 2. **Optional standalone components**:
-   - Run `Build TinyFSL` (`build-tinyfsl.yml`, `enable_cuda` defaults to `false`).
+   - Run `Build TinyFSL` (`build-tinyfsl.yml`): produces CPU `tinyfsl.zip`; when `enable_cuda=true` (default `false`), also uploads `eddy_cuda.zip` separately (preserved across CPU-only rebuilds).
    - Run `Package DSI-Studio Data` (`build-dsistudio-data.yml`) to package `atlas/`, `tract/`, `unet/`, and `ai/`.
 3. **Build DSI-Studio** (`build-dsistudio.yml`):
    - `enable_cuda` (default `false`): compile static CUDA 12.6 GPU support on Linux x64 and Windows x64.
-   - `bundle_tinyfsl` (default `false`): bundle `tinyfsl.zip` into `plugin/`.
+   - `bundle_tinyfsl` (default `false`): bundle CPU `tinyfsl.zip` into `plugin/` (`eddy_cuda.zip` stays separate).
    - `bundle_data` (default `false`): bundle `dsistudio-data.zip` (`atlas/`, `tract/`, `unet/`, `ai/`).
 4. **Updating patches if upstream ever conflicts**:
    ```bash
@@ -56,7 +56,12 @@ unzip -o /tmp/dcm2niix.zip -d /path/to/leaddbs/ext_libs/dcm2nii/
 gh release download ANTs -R ningfei/leaddbs-ext-builder -p ANTs.zip -D /tmp --clobber
 unzip -o /tmp/ANTs.zip -d /path/to/leaddbs/ext_libs/ANTs/
 
-# DSI-Studio (plus standalone TinyFSL plugin if not bundled)
+# DSI-Studio (clean old layout first while preserving .gitignore)
+DSI_DIR="/path/to/leaddbs/ext_libs/dsi_studio"
+find "$DSI_DIR" -mindepth 1 ! -name '.gitignore' -exec rm -rf {} +
 gh release download dsistudio -R ningfei/leaddbs-ext-builder -p dsistudio.zip -D /tmp --clobber
-unzip -o /tmp/dsistudio.zip -d /path/to/leaddbs/ext_libs/dsi_studio/
+unzip -o /tmp/dsistudio.zip -d "$DSI_DIR"
+# Optional: if tinyfsl was not bundled, or to add GPU eddy_cuda into plugin/
+# gh release download tinyfsl -R ningfei/leaddbs-ext-builder -p tinyfsl.zip -D /tmp --clobber && unzip -o /tmp/tinyfsl.zip -d "$DSI_DIR/plugin"
+# gh release download tinyfsl -R ningfei/leaddbs-ext-builder -p eddy_cuda.zip -D /tmp --clobber && unzip -o /tmp/eddy_cuda.zip -d "$DSI_DIR/plugin"
 ```
